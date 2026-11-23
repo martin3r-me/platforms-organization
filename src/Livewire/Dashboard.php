@@ -41,6 +41,8 @@ class Dashboard extends Component
             $this->insightStatements,
             $this->orgLage,
             $this->attention,
+            $this->goals,
+            $this->chronicle,
         );
     }
 
@@ -48,7 +50,7 @@ class Dashboard extends Component
     {
         if (in_array($period, EntityFactsService::PERIODS, true)) {
             $this->lagePeriod = $period;
-            unset($this->orgLage, $this->attention);
+            unset($this->orgLage, $this->attention, $this->chronicle);
         }
     }
 
@@ -186,6 +188,153 @@ class Dashboard extends Component
         }
 
         return ['items' => $items];
+    }
+
+    /** Perspektive + alle Einheiten darunter, ohne Menschen, Agenten und Umwelt. */
+    protected function structureIds(OrganizationEntity $root): array
+    {
+        $ids = array_merge([$root->id], resolve(EntityHierarchyService::class)->getAllDescendantMap([$root->id])[$root->id] ?? []);
+
+        return OrganizationEntity::whereIn('id', $ids)
+            ->whereHas('type', fn ($q) => $q->whereNull('vsm_class')->orWhereNotIn('vsm_class', ['actor', 'observed']))
+            ->pluck('id')->all();
+    }
+
+    /**
+     * Wohin wir wollen: die Ziele des laufenden Zyklus je Einheit der Perspektive (OKRs hängen per
+     * Dimension-Link an der Einheit). Fortschritt = Mittel der Objective-Scores, daneben der Soll-Strich
+     * (Anteil der Zykluszeit, der vorbei ist). Wer am weitesten hinter dem Soll liegt, steht oben.
+     * Unabhängig vom Zeitraum oben — ein Zyklus ist der Zeitraum der Ziele.
+     */
+    #[Computed]
+    public function goals(): array
+    {
+        $empty = ['cycle' => null, 'rows' => [], 'more' => 0];
+        $objectiveClass = \Platform\Okr\Models\Objective::class;
+        $teamId = $this->getTeamId();
+        $root = $teamId ? PerspectiveService::getActiveEntity($teamId) : null;
+        if (! $root || ! class_exists($objectiveClass)) {
+            return $empty;
+        }
+
+        $okrByEntity = EntityDimensionBridge::linksForEntities($this->structureIds($root))
+            ->where('linkable_type', 'okr')
+            ->groupBy('entity_id')
+            ->map(fn ($links) => $links->pluck('linkable_id')->map(fn ($v) => (int) $v)->all());
+        if ($okrByEntity->isEmpty()) {
+            return $empty;
+        }
+
+        $objectives = $objectiveClass::query()
+            ->whereIn('okr_id', $okrByEntity->flatten()->unique()->all())
+            ->whereHas('cycle', fn ($q) => $q->whereIn('status', ['active', 'ending_soon']))
+            ->with('cycle.template')
+            ->orderBy('order')
+            ->get(['id', 'okr_id', 'cycle_id', 'title', 'performance_score', 'weight', 'order'])
+            ->groupBy('okr_id');
+        $template = $objectives->flatten()->first()?->cycle?->template;
+        if (! $template) {
+            return $empty;
+        }
+
+        $start = Carbon::parse($template->starts_at)->startOfDay();
+        $end = Carbon::parse($template->ends_at)->endOfDay();
+        $soll = max(0.0, min(1.0, $start->diffInSeconds(now(), false) / max(1, $start->diffInSeconds($end))));
+
+        $names = OrganizationEntity::whereIn('id', $okrByEntity->keys())->pluck('name', 'id');
+        $rows = [];
+        foreach ($okrByEntity as $entityId => $okrIds) {
+            $objs = collect($okrIds)->flatMap(fn ($id) => $objectives->get($id, collect()));
+            if ($objs->isEmpty()) {
+                continue;
+            }
+            $weights = $objs->map(fn ($o) => (float) ($o->weight ?: 1));
+            $score = $objs->values()->map(fn ($o, $i) => (float) $o->performance_score * $weights->values()[$i])->sum() / max(0.0001, $weights->sum());
+            $rows[] = [
+                'entity_id' => $entityId,
+                'entity' => $names[$entityId] ?? '',
+                'objective' => $objs->first()->title,
+                'objectives' => $objs->count(),
+                'score' => round($score, 3),
+                'gap' => round($soll - $score, 3),
+            ];
+        }
+        usort($rows, fn ($a, $b) => $b['gap'] <=> $a['gap']);
+
+        return [
+            'cycle' => [
+                'label' => $template->label,
+                'days_left' => max(0, (int) ceil(now()->diffInDays($end, false))),
+                'soll' => round($soll, 3),
+            ],
+            'rows' => array_slice($rows, 0, 5),
+            'more' => max(0, count($rows) - 5),
+        ];
+    }
+
+    /**
+     * Was geschehen ist: Wendepunkte im Zeitraum — Entscheidungen und Meilensteine aus den
+     * Projekt-Logbüchern der Perspektive, dazu neu angelegte Einheiten. Keine Aufgaben, keine Buchungen.
+     */
+    #[Computed]
+    public function chronicle(): array
+    {
+        $teamId = $this->getTeamId();
+        $root = $teamId ? PerspectiveService::getActiveEntity($teamId) : null;
+        if (! $root) {
+            return [];
+        }
+        $days = ['week' => 7, 'month' => 30, 'quarter' => 90][$this->lagePeriod] ?? 7;
+        $from = now()->subDays($days - 1)->startOfDay();
+        $ids = $this->structureIds($root);
+        $items = [];
+
+        $logbookClass = \Platform\Planner\Models\PlannerProjectLogbookEntry::class;
+        if (class_exists($logbookClass)) {
+            $projectEntity = EntityDimensionBridge::linksForEntities($ids)
+                ->where('linkable_type', 'planner_project')
+                ->mapWithKeys(fn ($l) => [(int) $l->linkable_id => $l->entity_id]);
+            if ($projectEntity->isNotEmpty()) {
+                $names = OrganizationEntity::whereIn('id', $projectEntity->unique()->values())->pluck('name', 'id');
+                $logbookClass::query()
+                    ->whereIn('project_id', $projectEntity->keys())
+                    ->whereIn('type', ['decision', 'milestone'])
+                    ->where('occurred_on', '>=', $from->toDateString())
+                    ->whereDoesntHave('supersededBy')
+                    ->with('project:id,name')
+                    ->orderByDesc('occurred_on')->orderByDesc('id')->limit(12)->get()
+                    ->each(function ($e) use (&$items, $projectEntity, $names) {
+                        $entityId = $projectEntity[$e->project_id] ?? null;
+                        $items[] = [
+                            'date' => $e->occurred_on,
+                            'kind' => $e->type->label(),
+                            'title' => $e->title,
+                            'where' => $e->project?->name,
+                            'href' => $entityId ? route('organization.entities.show', $entityId) : null,
+                            'sort' => $e->occurred_on->format('Ymd') . str_pad((string) $e->id, 10, '0', STR_PAD_LEFT),
+                        ];
+                    });
+            }
+        }
+
+        OrganizationEntity::whereIn('id', $ids)->where('id', '!=', $root->id)
+            ->where('created_at', '>=', $from)
+            ->with(['type:id,name', 'parent:id,name'])
+            ->latest()->limit(6)->get()
+            ->each(function ($e) use (&$items) {
+                $items[] = [
+                    'date' => $e->created_at,
+                    'kind' => 'Neu',
+                    'title' => $e->name . ($e->type ? ' (' . $e->type->name . ')' : ''),
+                    'where' => $e->parent?->name ? 'unter ' . $e->parent->name : null,
+                    'href' => route('organization.entities.show', $e->id),
+                    'sort' => $e->created_at->format('Ymd') . str_pad((string) $e->id, 10, '0', STR_PAD_LEFT),
+                ];
+            });
+
+        usort($items, fn ($a, $b) => strcmp($b['sort'], $a['sort']));
+
+        return array_slice($items, 0, 8);
     }
 
     /** Live-Kacheln (Zeiten, Links, Insights): 10 min je Team/Stream. */

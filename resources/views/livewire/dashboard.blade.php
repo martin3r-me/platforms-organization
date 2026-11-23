@@ -1,7 +1,7 @@
 {{--
     Übersicht der Organisation — beantwortet „Wie geht es uns, und wo muss ich heute hin?"
     Ausgangspunkt ist immer die aktive Perspektive. Reihenfolge = Lesereihenfolge:
-    Lage → Karte → Braucht Aufmerksamkeit / Was sich bewegt → Wer trägt / Umwelt / zuletzt.
+    Lage → Karte → Braucht Aufmerksamkeit / Was sich bewegt → Ziele / Wer trägt / Chronik → Umwelt.
     Leere Blöcke entfallen; was nichts aussagt, steht hier nicht.
 --}}
 @php
@@ -108,6 +108,32 @@
             </div>
 
             <div class="grid grid-cols-1 gap-5 lg:grid-cols-3">
+                {{-- 5: Wohin wir wollen — Ziele des laufenden Zyklus je Einheit, mit Soll-Strich --}}
+                @if ($goals['cycle'] && $goals['rows'] !== [])
+                    @php $soll = $goals['cycle']['soll']; @endphp
+                    <x-nx-panel title="Wohin wir wollen" :subtitle="$goals['cycle']['label'] . ' · noch ' . $goals['cycle']['days_left'] . ' Tage'">
+                        <div class="space-y-3">
+                            @foreach ($goals['rows'] as $g)
+                                @php
+                                    $color = $g['gap'] <= 0.1 ? 'var(--nx-success)' : ($g['gap'] <= 0.3 ? 'var(--nx-warning)' : 'var(--nx-danger)');
+                                @endphp
+                                <a href="{{ route('organization.entities.show', $g['entity_id']) }}" wire:navigate class="block rounded-[4px] hover:bg-[color:var(--nx-hover)]" title="{{ $g['objective'] }}">
+                                    <div class="flex items-baseline justify-between gap-3 text-sm">
+                                        <span class="truncate font-medium text-[color:var(--nx-text)]">{{ $g['entity'] }}</span>
+                                        <span class="shrink-0 text-xs tabular-nums text-[color:var(--nx-muted)]">{{ round($g['score'] * 100) }} %</span>
+                                    </div>
+                                    <span class="block truncate text-xs text-[color:var(--nx-faint)]">{{ $g['objective'] }}@if ($g['objectives'] > 1) · und {{ $g['objectives'] - 1 }} weitere @endif</span>
+                                    <div class="relative mt-1 h-1.5 rounded-full bg-[color:var(--nx-accent-soft)]">
+                                        <div class="h-full rounded-full" style="width: {{ round(100 * min(1, $g['score'])) }}%; background: {{ $color }}"></div>
+                                        <span class="absolute -bottom-0.5 -top-0.5 w-px bg-[color:var(--nx-text)] opacity-50" style="left: {{ round(100 * $soll) }}%"></span>
+                                    </div>
+                                </a>
+                            @endforeach
+                        </div>
+                        <p class="mb-0 mt-3 text-xs text-[color:var(--nx-faint)]">Strich = wo man zeitlich stehen müsste ({{ round($soll * 100) }} % des Zyklus vorbei).@if ($goals['more'] > 0) Dazu {{ $goals['more'] }} Einheiten näher am Soll.@endif</p>
+                    </x-nx-panel>
+                @endif
+
                 {{-- 6: Wer trägt — Menschen und Agenten aus der gebuchten Zeit der Perspektive --}}
                 @if ($f && $f['energy']['minutes'] > 0)
                     @php
@@ -129,13 +155,50 @@
                     </x-nx-panel>
                 @endif
 
-                {{-- 7: Was zuletzt geschah — bis die Chronik aus Logbuch und Baum steht --}}
-                <x-nx-panel flush title="Was zuletzt geschah">
-                    <div class="max-h-[24rem] overflow-y-auto">
-                        <livewire:organization.activity-feed lazy />
-                    </div>
+                {{-- 7: Was geschehen ist — Entscheidungen, Meilensteine, neue Einheiten im Zeitraum --}}
+                <x-nx-panel flush title="Was geschehen ist" :subtitle="['week' => 'diese Woche', 'month' => 'letzte 30 Tage', 'quarter' => 'letzte 90 Tage'][$lagePeriod]">
+                    @forelse ($chronicle as $c)
+                        @php $tag = $c['href'] ? 'a' : 'div'; @endphp
+                        <{{ $tag }} @if ($c['href']) href="{{ $c['href'] }}" wire:navigate @endif class="grid grid-cols-[3rem_minmax(0,1fr)] gap-2 border-b border-[color:var(--nx-line)] px-4 py-2 last:border-0 {{ $c['href'] ? 'hover:bg-[color:var(--nx-hover)]' : '' }}">
+                            <span class="pt-0.5 text-xs tabular-nums text-[color:var(--nx-faint)]">{{ \Carbon\Carbon::parse($c['date'])->format('d.m.') }}</span>
+                            <span class="min-w-0 text-sm">
+                                <span class="mr-1 text-[10px] font-medium uppercase tracking-wide text-[color:var(--nx-muted)]">{{ $c['kind'] }}</span>
+                                <span class="text-[color:var(--nx-text)]">{{ $c['title'] }}</span>
+                                @if ($c['where']) <span class="block truncate text-xs text-[color:var(--nx-faint)]">{{ $c['where'] }}</span> @endif
+                            </span>
+                        </{{ $tag }}>
+                    @empty
+                        <p class="m-0 px-4 py-3 text-sm text-[color:var(--nx-muted)]">Keine Entscheidungen, Meilensteine oder neuen Einheiten im Zeitraum.</p>
+                    @endforelse
                 </x-nx-panel>
             </div>
+
+            {{-- 8: Umwelt — nur Ausschläge, eine Zeile je Quelle --}}
+            @if ($envRadar['has_data'])
+                <x-nx-panel flush title="Umwelt" :subtitle="$envMoved->isNotEmpty() ? 'was sich draußen bewegt hat' : null">
+                    <x-slot name="actions">
+                        <a href="{{ route('organization.environment-snapshots.index') }}" wire:navigate class="text-xs font-medium text-[color:var(--nx-muted)] hover:text-[color:var(--nx-text)]">Alle</a>
+                    </x-slot>
+                    @if ($envMoved->isNotEmpty())
+                        <div class="grid grid-cols-1 lg:grid-cols-2">
+                            @foreach ($envMoved as $src)
+                                @php $up = $src['delta']['sentiment_change'] > 0; @endphp
+                                <div class="border-b border-[color:var(--nx-line)] px-4 py-2.5">
+                                    <div class="flex items-baseline gap-2 text-sm">
+                                        <span class="min-w-0 flex-1 truncate font-medium text-[color:var(--nx-text)]">{{ $src['name'] }}</span>
+                                        <span class="shrink-0 text-xs" style="color: {{ $up ? 'var(--nx-success)' : 'var(--nx-danger)' }}">{{ $up ? 'Stimmung besser' : 'Stimmung schlechter' }}</span>
+                                    </div>
+                                    @if ($src['summary'])
+                                        <p class="mb-0 mt-0.5 line-clamp-2 text-xs text-[color:var(--nx-muted)]">{{ $src['summary'] }}</p>
+                                    @endif
+                                </div>
+                            @endforeach
+                        </div>
+                    @else
+                        <p class="m-0 px-4 py-3 text-sm text-[color:var(--nx-muted)]">Draußen ruhig: keine Quelle hat sich spürbar verändert.</p>
+                    @endif
+                </x-nx-panel>
+            @endif
         </div>
 
         @if ($profile)

@@ -6,9 +6,9 @@ use Platform\Organization\Models\OrganizationEntity;
 use Platform\Organization\Models\OrganizationEntityRelationship;
 
 /**
- * Der Verantwortungsbereich eines Agenten: die Einheiten, auf die er über eine Beziehung mit
- * Gestaltungsrecht (Capability manage/write, z. B. Venture Owner, Führt an) zeigt, plus die Einheit
- * seiner Stelle (people) — die WURZELN — und alle Einheiten darunter.
+ * Der Verantwortungsbereich eines Agenten: er selbst (seine Person trägt seinen eigenen Betrieb), die
+ * Einheiten, auf die er über eine Beziehung mit Gestaltungsrecht (Capability manage/write, z. B. Venture
+ * Owner, Führt an) zeigt, plus die Einheit seiner Stelle (people) — die WURZELN — und alle Einheiten darunter.
  */
 final class AgentDomain
 {
@@ -16,7 +16,7 @@ final class AgentDomain
      * @param  list<int>  $roots
      * @param  list<int>  $all
      */
-    private function __construct(public readonly array $roots, public readonly array $all) {}
+    private function __construct(public readonly array $roots, public readonly array $all, public readonly int $self = 0) {}
 
     public static function of(OrganizationEntity $agent): self
     {
@@ -36,7 +36,7 @@ final class AgentDomain
                 report($e);
             }
         }
-        $roots = array_values(array_unique($roots));
+        $roots = array_values(array_unique(array_merge([(int) $agent->id], $roots)));
         $all = $roots;
         $frontier = $roots;
         for ($depth = 0; $frontier !== [] && $depth < 12; $depth++) {
@@ -45,7 +45,7 @@ final class AgentDomain
             $all = array_merge($all, $frontier);
         }
 
-        return new self($roots, $all);
+        return new self($roots, $all, (int) $agent->id);
     }
 
     public function contains(int $entityId): bool
@@ -53,7 +53,7 @@ final class AgentDomain
         return in_array($entityId, $this->all, true);
     }
 
-    /** @return list<array{id:int, name:string, root:bool}> */
+    /** @return list<array{id:int, name:string, root:bool, self:bool}> */
     public function units(): array
     {
         if ($this->all === []) {
@@ -61,7 +61,8 @@ final class AgentDomain
         }
 
         return OrganizationEntity::query()->whereIn('id', $this->all)->orderBy('name')->get(['id', 'name'])
-            ->map(fn ($e) => ['id' => (int) $e->id, 'name' => (string) $e->name, 'root' => in_array((int) $e->id, $this->roots, true)])
+            ->map(fn ($e) => ['id' => (int) $e->id, 'name' => (string) $e->name, 'root' => in_array((int) $e->id, $this->roots, true),
+                'self' => (int) $e->id === $this->self])
             ->sortByDesc('root')->values()->all();
     }
 }

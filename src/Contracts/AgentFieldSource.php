@@ -26,9 +26,12 @@ interface AgentFieldSource
      * parent:   das übergeordnete Objekt (Aufgabe → Projekt), sonst null
      * unit:     die Einheit, an der das Objekt hängt (nur Wurzel-Objekte; Kinder erben über parent)
      * mine:     ich bin zuständig (Aufgabe) bzw. habe es angelegt (Projekt)
+     * home:     mein Heimat-Behälter — der eigene Betrieb an meiner Person, in den Arbeit ohne eigenes Vorhaben
+     *           fällt. Höchstens einer je Quelle; die Quelle legt ihn selbst an, wenn er fehlt.
+     * kind:     Art des Behälters in den Worten des Moduls (z. B. 'run' = laufender Betrieb, 'project' = Vorhaben)
      *
      * @return list<array{type:string, id:int, title:string, state:string, open:bool, parent?:?array{type:string,id:int},
-     *     unit?:?array{id:int,name:string}, mine:bool, assignee?:?string, due?:?string, overdue?:bool, points?:?string,
+     *     unit?:?array{id:int,name:string}, mine:bool, home?:bool, kind?:?string, assignee?:?string, due?:?string, overdue?:bool, points?:?string,
      *     updated_at?:?string}>
      */
     public function fieldFor(OrganizationEntity $agent, AgentDomain $domain): array;

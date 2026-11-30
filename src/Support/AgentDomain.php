@@ -28,7 +28,9 @@ final class AgentDomain
         $held = \Platform\People\Support\HeldJobProfile::class;
         if (class_exists($held)) {
             try {
-                $unit = $held::forEntity((int) $agent->id)?->unit_entity_id;
+                $jp = $held::forEntity((int) $agent->id);
+                // Die Einheit der Stelle ist eine Org-Verknüpfung am Profil (people: unitEntityId()), kein Feld.
+                $unit = $jp && method_exists($jp, 'unitEntityId') ? $jp->unitEntityId() : $jp?->unit_entity_id;
                 if ($unit) {
                     $roots[] = (int) $unit;
                 }

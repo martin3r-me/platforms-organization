@@ -1,12 +1,14 @@
 {{--
     Übersicht der Organisation — beantwortet „Wie geht es uns, und wo muss ich heute hin?"
     Ausgangspunkt ist immer die aktive Perspektive. Reihenfolge = Lesereihenfolge:
-    Lage → Karte → Braucht Aufmerksamkeit / Was sich bewegt → Ziele / Wer trägt / Chronik → Umwelt.
+    Lage → Karte → Braucht Aufmerksamkeit / Was sich bewegt → Ziele / Wer trägt / Chronik.
     Leere Blöcke entfallen; was nichts aussagt, steht hier nicht.
 --}}
 @php
     $lage = $this->orgLage;
     $attention = $this->attention;
+    $goals = $this->goals;
+    $chronicle = $this->chronicle;
     $writer = resolve(\Platform\Organization\Services\Story\EntityStoryWriter::class);
     $f = $lage['facts'] ?? null;
 
@@ -21,8 +23,6 @@
         default => 'var(--nx-info)',
     };
     $vorperiode = ['week' => 'Vorwoche', 'month' => '30 Tage davor', 'quarter' => 'gleich lang davor'][$lagePeriod];
-
-    // Umwelt: nur Quellen mit Ausschlag, sonst ein Satz
 @endphp
 
 <x-ui-page>
@@ -172,33 +172,6 @@
                     @endforelse
                 </x-nx-panel>
             </div>
-
-            {{-- 8: Umwelt — nur Ausschläge, eine Zeile je Quelle --}}
-            @if ($envRadar['has_data'])
-                <x-nx-panel flush title="Umwelt" :subtitle="$envMoved->isNotEmpty() ? 'was sich draußen bewegt hat' : null">
-                    <x-slot name="actions">
-                        <a href="{{ route('organization.environment-snapshots.index') }}" wire:navigate class="text-xs font-medium text-[color:var(--nx-muted)] hover:text-[color:var(--nx-text)]">Alle</a>
-                    </x-slot>
-                    @if ($envMoved->isNotEmpty())
-                        <div class="grid grid-cols-1 lg:grid-cols-2">
-                            @foreach ($envMoved as $src)
-                                @php $up = $src['delta']['sentiment_change'] > 0; @endphp
-                                <div class="border-b border-[color:var(--nx-line)] px-4 py-2.5">
-                                    <div class="flex items-baseline gap-2 text-sm">
-                                        <span class="min-w-0 flex-1 truncate font-medium text-[color:var(--nx-text)]">{{ $src['name'] }}</span>
-                                        <span class="shrink-0 text-xs" style="color: {{ $up ? 'var(--nx-success)' : 'var(--nx-danger)' }}">{{ $up ? 'Stimmung besser' : 'Stimmung schlechter' }}</span>
-                                    </div>
-                                    @if ($src['summary'])
-                                        <p class="mb-0 mt-0.5 line-clamp-2 text-xs text-[color:var(--nx-muted)]">{{ $src['summary'] }}</p>
-                                    @endif
-                                </div>
-                            @endforeach
-                        </div>
-                    @else
-                        <p class="m-0 px-4 py-3 text-sm text-[color:var(--nx-muted)]">Draußen ruhig: keine Quelle hat sich spürbar verändert.</p>
-                    @endif
-                </x-nx-panel>
-            @endif
         </div>
 
         @if ($profile)

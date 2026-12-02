@@ -1,15 +1,34 @@
+{{--
+    Ist-Zeiten aus Sicht der aktiven Perspektive: ein Satz, drei Zahlen, dann
+    Wohin geht die Zeit (je Bereich) · Wer trägt · Nicht verknüpft · Protokoll.
+    Kein Geld — Abrechnung wird hier nicht genutzt.
+--}}
 @php
     use Platform\Organization\Models\OrganizationTimeEntry as TE;
 
-    $opts = fn ($items) => $items->map(fn ($i) => ['value' => $i->id, 'label' => $i->name])->values()->all();
-    $hours = fn ($m) => TE::formatMinutesAsHours($m);
-    $euro = fn ($c) => number_format($c / 100, 2, ',', '.') . ' €';
-    $icon = fn ($i) => 'heroicon-o-' . (app('safe-svg')->resolve($i ?? null, 'heroicon-o-') ?? 'cube');
+    $h = fn ($m) => number_format($m / 60, 1, ',', '.') . ' h';
+    $s = $this->summary;
+    $areas = $this->areas;
+    $people = $this->people;
+    $unlinked = $this->unlinked;
+    $allDays = $this->days;
+    $days = $allDays->take($daysShown);
+    $root = $this->perspective;
+    $max = max(1, collect($areas)->max('minutes') ?? 0);
 
-    $einheiten = $this->timeEntriesGroupedByEntity->sortByDesc('total_minutes')->values();
-    $max = max(1, $einheiten->max('total_minutes') ?? 0);
-    $tage = $this->visibleDateGroups;
-    $alleTage = $this->timeEntriesGroupedByDateAndEntity->count();
+    $span = fn ($a, $b) => $a->isSameDay($b)
+        ? $a->locale('de')->isoFormat('D. MMM')
+        : ($a->isSameMonth($b) ? $a->format('j.') . '–' . $b->locale('de')->isoFormat('D. MMM') : $a->locale('de')->isoFormat('D. MMM') . ' – ' . $b->locale('de')->isoFormat('D. MMM'));
+    $delta = function ($cur, $prev) use ($s, $span) {
+        if ($prev <= 0) {
+            return $cur > 0 ? 'davor nichts' : null;
+        }
+        $p = round(($cur - $prev) / $prev * 100);
+
+        return ($p > 0 ? '+' : ($p < 0 ? '−' : '±')) . abs($p) . ' % ggü. ' . $span($s['prev_from'], $s['prev_to']);
+    };
+    $share = $s['total'] > 0 ? round($s['none'] / $s['total'] * 100) : 0;
+    $selected = $area ? collect($areas)->firstWhere('key', $area) : null;
 @endphp
 
 <x-ui-page>
@@ -20,17 +39,16 @@
     <x-slot name="sidebar">
         <x-ui-page-sidebar title="Filter" width="w-64" :defaultOpen="true" side="left">
             <div class="flex flex-col gap-3 p-3">
+                <div class="grid grid-cols-2 gap-1.5">
+                    @foreach (['week' => 'Diese Woche', 'month' => 'Dieser Monat', 'last_month' => 'Letzter Monat', 'quarter' => 'Quartal'] as $k => $label)
+                        <button type="button" wire:click="setPeriod('{{ $k }}')"
+                            class="rounded-[6px] border border-[color:var(--nx-line)] px-2 py-1 text-xs text-[color:var(--nx-muted)] hover:bg-[color:var(--nx-hover)] hover:text-[color:var(--nx-text)]">{{ $label }}</button>
+                    @endforeach
+                </div>
                 <x-nx-input-date name="dateFrom" label="Von" size="sm" wire:model.live="dateFrom" :value="$dateFrom" />
                 <x-nx-input-date name="dateTo" label="Bis" size="sm" wire:model.live="dateTo" :value="$dateTo" />
                 <x-nx-input-select name="selectedUserId" label="Person" size="sm" wire:model.live="selectedUserId"
-                    :options="$opts($this->availableUsers)" nullable nullLabel="Alle" />
-                <x-nx-input-select name="selectedEntityTypeId" label="Einheitstyp" size="sm" wire:model.live="selectedEntityTypeId"
-                    :options="$opts($this->availableEntityTypes)" nullable nullLabel="Alle" />
-                <x-nx-input-select name="selectedEntityId" label="Einheit" size="sm" wire:model.live="selectedEntityId"
-                    :options="$opts($this->availableEntities)" nullable nullLabel="Alle" />
-                <div class="border-t border-[color:var(--nx-line)] pt-3">
-                    <x-nx-input-checkbox label="Nur abgerechnete" wire:model.live="showBilledOnly" />
-                </div>
+                    :options="$this->availableUsers->all()" nullable nullLabel="Alle" />
             </div>
         </x-ui-page-sidebar>
     </x-slot>
@@ -50,168 +68,183 @@
 
     <x-ui-page-container width="contained">
         <div class="space-y-5">
-            <div class="flex flex-wrap items-baseline gap-2">
-                <h1 class="m-0 text-2xl font-semibold tracking-tight text-[color:var(--nx-text)]">Ist-Zeiten</h1>
-                <span class="text-sm text-[color:var(--nx-muted)]">
-                    {{ \Carbon\Carbon::parse($dateFrom)->format('d.m.Y') }} – {{ \Carbon\Carbon::parse($dateTo)->format('d.m.Y') }}
-                </span>
+            <div>
+                <div class="flex flex-wrap items-baseline gap-2">
+                    <h1 class="m-0 text-2xl font-semibold tracking-tight text-[color:var(--nx-text)]">Ist-Zeiten</h1>
+                    <span class="text-sm text-[color:var(--nx-muted)]">{{ $root?->name ?? 'Organisation' }} · {{ $span($s['from'], $s['to']) }} {{ $s['to']->year }}</span>
+                </div>
+                @if ($s['total'] > 0)
+                    <p class="mb-0 mt-2 max-w-3xl text-[15px] leading-relaxed text-[color:var(--nx-text)]">
+                        {{ $h($s['total']) }} erfasst — {{ $h($s['human']) }} von Menschen, {{ $h($s['agent']) }} von Agenten.
+                        @if ($s['none'] > 0)
+                            {{ $h($s['none']) }} ({{ $share }} %) hängen an keiner Einheit.
+                        @else
+                            Alles ist einer Einheit zugeordnet.
+                        @endif
+                    </p>
+                @endif
             </div>
 
-            <x-nx-stat-grid cols="4">
-                <x-nx-stat label="Erfasst" :value="$hours($this->totalMinutes)" icon="heroicon-o-clock" />
-                <x-nx-stat label="Abgerechnet" :value="$hours($this->totalBilledMinutes)" :hint="$euro($this->totalBilledAmountCents)" icon="heroicon-o-check-circle" />
-                <x-nx-stat label="Offen" :value="$hours($this->totalUnbilledMinutes)" :hint="$euro($this->totalUnbilledAmountCents)" icon="heroicon-o-inbox" />
-                <x-nx-stat label="Betrag gesamt" :value="$euro($this->totalAmountCents)" icon="heroicon-o-banknotes" />
-            </x-nx-stat-grid>
-
-            @if ($einheiten->isEmpty())
+            @if ($s['total'] === 0)
                 <x-nx-card flush>
                     <x-nx-empty icon="heroicon-o-clock">Keine Zeiteinträge im Zeitraum.</x-nx-empty>
                 </x-nx-card>
             @else
-                {{-- Nach Einheit: kompakte Rangliste statt Kachel-Wand --}}
-                <x-nx-panel flush title="Nach Einheit" :subtitle="$einheiten->count() . ' ' . ($einheiten->count() === 1 ? 'Einheit' : 'Einheiten')">
-                    <div x-data="{ alle: false }">
-                        <table class="w-full text-sm">
-                            <tbody>
-                                @foreach ($einheiten as $g)
-                                    <tr class="border-b border-[color:var(--nx-line)] last:border-0" @if ($loop->index >= 8) x-show="alle" x-cloak @endif>
-                                        <td class="px-4 py-2">
-                                            <div class="flex items-center gap-2 min-w-0">
-                                                @svg($icon($g['entity_type_icon']), 'w-4 h-4 shrink-0 text-[color:var(--nx-faint)]')
-                                                @if ($g['entity_model'])
-                                                    <a href="{{ route('organization.entities.show', $g['entity_model']) }}" wire:navigate class="truncate font-medium text-[color:var(--nx-text)] hover:underline">{{ $g['entity_name'] }}</a>
-                                                @else
-                                                    <span class="truncate text-[color:var(--nx-muted)]">{{ $g['entity_name'] }}</span>
-                                                @endif
-                                                @if ($g['entity_type'])
-                                                    <span class="shrink-0 text-xs text-[color:var(--nx-faint)]">{{ $g['entity_type']->name }}</span>
-                                                @endif
-                                            </div>
-                                        </td>
-                                        <td class="hidden w-40 px-4 py-2 sm:table-cell">
-                                            <div class="h-1.5 rounded-full bg-[color:var(--nx-accent-soft)]">
-                                                <div class="h-1.5 rounded-full bg-[color:var(--nx-accent)]" style="width: {{ round($g['total_minutes'] / $max * 100) }}%"></div>
-                                            </div>
-                                        </td>
-                                        <td class="w-24 px-4 py-2 text-right font-medium tabular-nums text-[color:var(--nx-text)]">{{ $hours($g['total_minutes']) }}</td>
-                                        <td class="w-28 px-4 py-2 text-right tabular-nums text-[color:var(--nx-muted)]">{{ $g['total_amount_cents'] > 0 ? $euro($g['total_amount_cents']) : '–' }}</td>
-                                    </tr>
+                <x-nx-stat-grid cols="3">
+                    <x-nx-stat label="Menschen" :value="$h($s['human'])" :hint="$delta($s['human'], $s['prev']['human'])" icon="heroicon-o-user" />
+                    <x-nx-stat label="Agenten" :value="$h($s['agent'])" :hint="$delta($s['agent'], $s['prev']['agent'])" icon="heroicon-o-cpu-chip" />
+                    <x-nx-stat label="Nicht verknüpft" :value="$h($s['none'])" :hint="$share . ' % der Zeit'" icon="heroicon-o-link-slash"
+                        :accent="$share >= 20 ? 'var(--nx-warning)' : null" />
+                </x-nx-stat-grid>
+
+                <div class="grid grid-cols-1 gap-5 lg:grid-cols-3">
+                    {{-- Wohin geht die Zeit: je Bereich (direktes Kind der Perspektive) --}}
+                    <x-nx-panel flush title="Wohin geht die Zeit" subtitle="je Bereich — anklicken filtert Personen und Protokoll" class="lg:col-span-2">
+                        @foreach ($areas as $a)
+                            @php $on = $area === $a['key']; @endphp
+                            <button type="button" wire:click="setArea('{{ $a['key'] }}')" wire:key="a-{{ $a['key'] }}"
+                                class="block w-full border-b border-[color:var(--nx-line)] px-4 py-2.5 text-left last:border-0 hover:bg-[color:var(--nx-hover)] {{ $on ? 'bg-[color:var(--nx-accent-soft)]' : '' }}">
+                                <div class="flex items-center gap-3 text-sm">
+                                    <span class="min-w-0 flex-1 truncate {{ $a['key'] === 'none' || $a['key'] === 'outside' ? 'text-[color:var(--nx-muted)]' : 'font-medium text-[color:var(--nx-text)]' }}">
+                                        {{ $a['name'] }}
+                                        @if ($a['type'])
+                                            <span class="ml-1 text-xs font-normal text-[color:var(--nx-faint)]">{{ $a['type'] }}</span>
+                                        @endif
+                                    </span>
+                                    <span class="hidden w-32 sm:block">
+                                        <span class="flex h-1.5 overflow-hidden rounded-full bg-[color:var(--nx-accent-soft)]">
+                                            <span class="h-1.5 bg-[color:var(--nx-accent)]" style="width: {{ round(($a['minutes'] - $a['agent']) / $max * 100, 1) }}%"></span>
+                                            <span class="h-1.5 bg-[color:var(--nx-faint)]" style="width: {{ round($a['agent'] / $max * 100, 1) }}%"></span>
+                                        </span>
+                                    </span>
+                                    <span class="w-16 shrink-0 text-right font-medium tabular-nums text-[color:var(--nx-text)]">{{ $h($a['minutes']) }}</span>
+                                </div>
+                                @if ($a['units'] !== [] || $a['agent'] > 0)
+                                    <div class="mt-0.5 truncate text-xs text-[color:var(--nx-faint)]">
+                                        {{ collect($a['units'])->map(fn ($u) => $u['name'] . ' ' . $h($u['minutes']))->implode(' · ') }}@if ($a['agent'] > 0){{ $a['units'] !== [] ? ' · ' : '' }}davon Agenten {{ $h($a['agent']) }}@endif
+                                    </div>
+                                @endif
+                            </button>
+                        @endforeach
+                    </x-nx-panel>
+
+                    <div class="space-y-5">
+                        {{-- Wer trägt --}}
+                        <x-nx-panel flush title="Wer trägt" :subtitle="$selected ? 'in ' . $selected['name'] : null">
+                            @forelse ($people['human'] as $p)
+                                <div class="flex items-center gap-2 border-b border-[color:var(--nx-line)] px-4 py-2 text-sm last:border-0">
+                                    @if ($p['avatar'])
+                                        <img src="{{ $p['avatar'] }}" loading="lazy" alt="" class="h-5 w-5 rounded-[5px] object-cover" />
+                                    @else
+                                        <span class="flex h-5 w-5 items-center justify-center rounded-[5px] bg-[color:var(--nx-accent-soft)] text-[10px] font-medium">{{ mb_substr($p['name'], 0, 1) }}</span>
+                                    @endif
+                                    <span class="min-w-0 flex-1 truncate text-[color:var(--nx-text)]">{{ $p['name'] }}</span>
+                                    <span class="tabular-nums text-[color:var(--nx-text)]">{{ $h($p['minutes']) }}</span>
+                                </div>
+                            @empty
+                                <p class="m-0 px-4 py-3 text-sm text-[color:var(--nx-muted)]">Keine Buchungen von Menschen.</p>
+                            @endforelse
+                            @if ($people['agent'] !== [])
+                                <div class="border-t border-[color:var(--nx-line)] bg-[color:var(--nx-bg)] px-4 py-1.5 text-xs font-medium text-[color:var(--nx-muted)]">Agenten</div>
+                                @foreach ($people['agent'] as $p)
+                                    <div class="flex items-center gap-2 border-b border-[color:var(--nx-line)] px-4 py-1.5 text-xs last:border-0">
+                                        @svg('heroicon-o-cpu-chip', 'h-3.5 w-3.5 shrink-0 text-[color:var(--nx-faint)]')
+                                        <span class="min-w-0 flex-1 truncate text-[color:var(--nx-muted)]">{{ $p['name'] }}</span>
+                                        <span class="text-[color:var(--nx-faint)]">{{ $p['count'] }} Buchungen</span>
+                                        <span class="w-12 text-right tabular-nums text-[color:var(--nx-muted)]">{{ $h($p['minutes']) }}</span>
+                                    </div>
                                 @endforeach
-                            </tbody>
-                        </table>
-                        @if ($einheiten->count() > 8)
-                            <div class="border-t border-[color:var(--nx-line)] px-4 py-2">
-                                <button type="button" x-on:click="alle = !alle" class="text-xs font-medium text-[color:var(--nx-muted)] hover:text-[color:var(--nx-text)]"
-                                    x-text="alle ? 'Weniger anzeigen' : 'Alle {{ $einheiten->count() }} anzeigen'"></button>
-                            </div>
+                            @endif
+                        </x-nx-panel>
+
+                        {{-- Nicht verknüpft: was man an eine Einheit hängen sollte --}}
+                        @if ($unlinked !== [])
+                            <x-nx-panel flush title="Zuordnen" subtitle="größte Posten ohne Einheit">
+                                @foreach ($unlinked as $u)
+                                    <div class="flex items-baseline gap-2 border-b border-[color:var(--nx-line)] px-4 py-2 text-sm last:border-0">
+                                        <span class="min-w-0 flex-1 truncate text-[color:var(--nx-text)]" title="{{ $u['name'] }}">{{ $u['name'] ?? 'Unbekannt' }}</span>
+                                        <span class="shrink-0 text-xs text-[color:var(--nx-faint)]">{{ $u['kind'] }}</span>
+                                        <span class="w-12 shrink-0 text-right tabular-nums text-[color:var(--nx-muted)]">{{ $h($u['minutes']) }}</span>
+                                    </div>
+                                @endforeach
+                            </x-nx-panel>
                         @endif
                     </div>
-                </x-nx-panel>
+                </div>
 
-                {{-- Einträge: Tag → Einheit → Einträge. Bewusst schlichtes Markup, keine
-                     Komponente pro Zelle — das sind schnell mehrere hundert Zeilen. --}}
-                <x-nx-card flush>
-                    <div class="overflow-x-auto">
-                        <table class="w-full text-sm">
-                            <thead>
-                                <tr class="text-xs text-[color:var(--nx-muted)]">
-                                    <th class="border-b border-[color:var(--nx-line)] px-4 py-2.5 text-left font-medium">Person</th>
-                                    <th class="border-b border-[color:var(--nx-line)] px-3 py-2.5 text-left font-medium">Kontext</th>
-                                    <th class="border-b border-[color:var(--nx-line)] px-3 py-2.5 text-left font-medium">Notiz</th>
-                                    <th class="border-b border-[color:var(--nx-line)] px-3 py-2.5 text-right font-medium">Zeit</th>
-                                    <th class="border-b border-[color:var(--nx-line)] px-3 py-2.5 text-right font-medium">Betrag</th>
-                                    <th class="border-b border-[color:var(--nx-line)] px-4 py-2.5 text-right font-medium">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach ($tage as $tag)
-                                    <tr wire:key="d-{{ $tag['date_key'] }}" class="bg-[color:var(--nx-bg)]">
-                                        <td colspan="3" class="border-b border-[color:var(--nx-line)] px-4 py-2">
-                                            <span class="font-semibold text-[color:var(--nx-text)]">{{ $tag['date']->locale('de')->isoFormat('dddd, D. MMMM') }}</span>
-                                        </td>
-                                        <td class="border-b border-[color:var(--nx-line)] px-3 py-2 text-right font-semibold tabular-nums text-[color:var(--nx-text)]">{{ $hours($tag['total_minutes']) }}</td>
-                                        <td class="border-b border-[color:var(--nx-line)] px-3 py-2 text-right tabular-nums text-[color:var(--nx-muted)]">{{ $tag['total_amount_cents'] > 0 ? $euro($tag['total_amount_cents']) : '' }}</td>
-                                        <td class="border-b border-[color:var(--nx-line)]"></td>
-                                    </tr>
-                                    @foreach ($tag['entity_groups'] as $g)
-                                        <tr>
-                                            <td colspan="6" class="px-4 pb-1 pt-3">
-                                                <div class="flex items-center gap-2 text-xs">
-                                                    @svg($icon($g['entity_type_icon']), 'w-3.5 h-3.5 shrink-0 text-[color:var(--nx-faint)]')
-                                                    <span class="font-medium text-[color:var(--nx-text)]">{{ $g['entity_name'] }}</span>
-                                                    @if ($g['entity_type'])
-                                                        <span class="text-[color:var(--nx-faint)]">{{ $g['entity_type']->name }}</span>
-                                                    @endif
-                                                    <span class="ml-auto tabular-nums text-[color:var(--nx-muted)]">{{ $hours($g['total_minutes']) }}</span>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                        @foreach ($g['entries'] as $e)
-                                            @php
-                                                $ctx = $e->context;
-                                                $ctxName = $ctx
-                                                    ? ($ctx instanceof \Platform\Core\Contracts\HasDisplayName ? $ctx->getDisplayName() : ($ctx->name ?? $ctx->title ?? null))
-                                                    : null;
-                                            @endphp
-                                            <tr class="border-b border-[color:var(--nx-line)] hover:bg-[color:var(--nx-hover)]">
-                                                <td class="whitespace-nowrap px-4 py-1.5">
-                                                    <div class="flex items-center gap-2">
-                                                        @if ($e->user?->avatar)
-                                                            <img src="{{ $e->user->avatarUrl() }}" loading="lazy" alt="" class="h-6 w-6 rounded-[6px] object-cover" />
-                                                        @else
-                                                            <span class="flex h-6 w-6 items-center justify-center rounded-[6px] bg-[color:var(--nx-accent-soft)] text-[10px] font-medium">{{ mb_strtoupper(mb_substr($e->user->name ?? '?', 0, 1)) }}</span>
-                                                        @endif
-                                                        <span class="text-[color:var(--nx-text)]">{{ $e->user->name ?? 'Unbekannt' }}</span>
-                                                    </div>
-                                                </td>
-                                                <td class="max-w-[16rem] px-3 py-1.5">
-                                                    @if ($ctx)
-                                                        <div class="truncate text-[color:var(--nx-text)]" title="{{ $ctxName }}">{{ $ctxName ?? 'Unbekannt' }}</div>
-                                                        <div class="truncate text-xs text-[color:var(--nx-faint)]">{{ class_basename($e->context_type) }}@if ($e->source_module_title) · {{ $e->source_module_title }}@endif</div>
-                                                    @else
-                                                        <span class="text-[color:var(--nx-faint)]">–</span>
-                                                    @endif
-                                                </td>
-                                                <td class="max-w-xs px-3 py-1.5">
-                                                    @if ($e->note)
-                                                        <div class="truncate text-[color:var(--nx-muted)]" title="{{ $e->note }}">{{ $e->note }}</div>
-                                                    @else
-                                                        <span class="text-[color:var(--nx-faint)]">–</span>
-                                                    @endif
-                                                </td>
-                                                <td class="whitespace-nowrap px-3 py-1.5 text-right font-medium tabular-nums text-[color:var(--nx-text)]">{{ TE::formatMinutes($e->minutes) }}</td>
-                                                <td class="whitespace-nowrap px-3 py-1.5 text-right tabular-nums text-[color:var(--nx-muted)]">
-                                                    @if ($e->amount_cents)
-                                                        <span title="{{ $e->rate_cents ? $euro($e->rate_cents) . '/h' : '' }}">{{ $euro($e->amount_cents) }}</span>
-                                                    @else
-                                                        –
-                                                    @endif
-                                                </td>
-                                                <td class="whitespace-nowrap px-4 py-1.5 text-right">
-                                                    @if ($e->is_billed)
-                                                        <x-nx-badge variant="success" dot>Abgerechnet</x-nx-badge>
-                                                    @else
-                                                        <x-nx-badge dot>Offen</x-nx-badge>
-                                                    @endif
-                                                </td>
-                                            </tr>
+                {{-- Protokoll: Menschen einzeln, Agenten je Tag gebündelt (aufklappbar).
+                     Schlichtes Markup — das sind schnell mehrere hundert Zeilen. --}}
+                <x-nx-panel flush title="Protokoll" :subtitle="$selected ? 'nur ' . $selected['name'] : 'alle Bereiche'">
+                    @if ($selected)
+                        <x-slot name="actions">
+                            <button type="button" wire:click="setArea(null)" class="text-xs font-medium text-[color:var(--nx-muted)] hover:text-[color:var(--nx-text)]">Filter aufheben</button>
+                        </x-slot>
+                    @endif
+                    @forelse ($days as $d)
+                        <div wire:key="d-{{ $d['key'] }}">
+                            <div class="flex items-baseline justify-between border-b border-[color:var(--nx-line)] bg-[color:var(--nx-bg)] px-4 py-2">
+                                <span class="text-sm font-semibold text-[color:var(--nx-text)]">{{ $d['date']->locale('de')->isoFormat('dddd, D. MMMM') }}</span>
+                                <span class="text-sm font-semibold tabular-nums text-[color:var(--nx-text)]">{{ $h($d['minutes']) }}</span>
+                            </div>
+                            @foreach ($d['humans'] as $r)
+                                <div class="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_4.5rem] items-start gap-3 border-b border-[color:var(--nx-line)] px-4 py-2 text-sm md:grid-cols-[10rem_minmax(0,16rem)_minmax(0,1fr)_4.5rem]">
+                                    <div class="flex min-w-0 items-center gap-2">
+                                        @if ($r['avatar'])
+                                            <img src="{{ $r['avatar'] }}" loading="lazy" alt="" class="h-5 w-5 rounded-[5px] object-cover" />
+                                        @else
+                                            <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] bg-[color:var(--nx-accent-soft)] text-[10px] font-medium">{{ mb_substr($r['name'], 0, 1) }}</span>
+                                        @endif
+                                        <span class="truncate text-[color:var(--nx-text)]">{{ $r['name'] }}</span>
+                                    </div>
+                                    <div class="min-w-0">
+                                        <div class="truncate text-[color:var(--nx-text)]" title="{{ $r['what'] }}">{{ $r['what'] ?? '–' }}</div>
+                                        <div class="truncate text-xs text-[color:var(--nx-faint)]">{{ $r['kind'] }}@if ($r['unit']) · {{ $r['unit'] }}@endif</div>
+                                        @if ($r['note'])
+                                            <div class="mt-0.5 line-clamp-2 text-xs text-[color:var(--nx-muted)] md:hidden">{{ $r['note'] }}</div>
+                                        @endif
+                                    </div>
+                                    <div class="hidden min-w-0 md:block">
+                                        @if ($r['note'])
+                                            <div class="line-clamp-2 text-[color:var(--nx-muted)]" title="{{ $r['note'] }}">{{ $r['note'] }}</div>
+                                        @endif
+                                    </div>
+                                    <div class="text-right font-medium tabular-nums text-[color:var(--nx-text)]">{{ TE::formatMinutes($r['minutes']) }}</div>
+                                </div>
+                            @endforeach
+                            @foreach ($d['agents'] as $g)
+                                <div x-data="{ open: false }" class="border-b border-[color:var(--nx-line)]">
+                                    <button type="button" x-on:click="open = !open" class="flex w-full items-center gap-2 px-4 py-1.5 text-left text-xs hover:bg-[color:var(--nx-hover)]">
+                                        @svg('heroicon-o-cpu-chip', 'h-3.5 w-3.5 shrink-0 text-[color:var(--nx-faint)]')
+                                        <span class="font-medium text-[color:var(--nx-muted)]">{{ $g['name'] }}</span>
+                                        <span class="text-[color:var(--nx-faint)]">{{ $g['count'] }} {{ $g['count'] === 1 ? 'Buchung' : 'Buchungen' }}</span>
+                                        <span class="flex-1"></span>
+                                        <span class="tabular-nums text-[color:var(--nx-muted)]">{{ TE::formatMinutes($g['minutes']) }}</span>
+                                        <span class="text-[color:var(--nx-faint)]" x-text="open ? '▾' : '▸'"></span>
+                                    </button>
+                                    <div x-show="open" x-cloak class="pb-1">
+                                        @foreach ($g['rows'] as $r)
+                                            <div class="flex items-baseline gap-3 px-4 py-1 pl-10 text-xs">
+                                                <span class="min-w-0 flex-1 text-[color:var(--nx-muted)]">{{ $r['note'] ?: ($r['what'] ?? '–') }}@if ($r['unit'])<span class="text-[color:var(--nx-faint)]"> · {{ $r['unit'] }}</span>@endif</span>
+                                                <span class="shrink-0 tabular-nums text-[color:var(--nx-faint)]">{{ TE::formatMinutes($r['minutes']) }}</span>
+                                            </div>
                                         @endforeach
-                                    @endforeach
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                    @if ($alleTage > $tage->count())
-                        <div class="flex items-center justify-between border-t border-[color:var(--nx-line)] px-4 py-2.5">
-                            <span class="text-xs text-[color:var(--nx-faint)]">{{ $tage->count() }} von {{ $alleTage }} Tagen</span>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @empty
+                        <p class="m-0 px-4 py-3 text-sm text-[color:var(--nx-muted)]">Keine Buchungen in diesem Bereich.</p>
+                    @endforelse
+                    @if ($allDays->count() > $days->count())
+                        <div class="flex items-center justify-between px-4 py-2.5">
+                            <span class="text-xs text-[color:var(--nx-faint)]">{{ $days->count() }} von {{ $allDays->count() }} Tagen</span>
                             <x-nx-button size="sm" wire:click="loadMoreDays">
                                 <span wire:loading.remove wire:target="loadMoreDays">Weitere Tage laden</span>
                                 <span wire:loading wire:target="loadMoreDays">Lädt…</span>
                             </x-nx-button>
                         </div>
                     @endif
-                </x-nx-card>
+                </x-nx-panel>
             @endif
         </div>
     </x-ui-page-container>

@@ -2,58 +2,90 @@
 
 namespace Platform\Organization\Livewire\TimeEntries;
 
-use Livewire\Component;
-use Livewire\Attributes\Computed;
-use Platform\Organization\Models\OrganizationEntity;
-use Platform\Organization\Services\EntityDimensionBridge;
-use Platform\Organization\Models\OrganizationEntityType;
-use Platform\Organization\Models\OrganizationTimeEntry;
-use Platform\Core\Models\Team;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
+use Livewire\Attributes\Computed;
+use Livewire\Attributes\On;
+use Livewire\Component;
+use Platform\Core\Models\Team;
+use Platform\Organization\Models\OrganizationEntity;
+use Platform\Organization\Models\OrganizationTimeEntry;
+use Platform\Organization\Services\EntityDimensionBridge;
+use Platform\Organization\Services\EntityHierarchyService;
+use Platform\Organization\Services\PerspectiveService;
 
+/**
+ * Ist-Zeiten aus Sicht der aktiven Perspektive. Beantwortet drei Fragen:
+ * Wohin geht die Zeit (je Bereich = direktes Kind der Perspektive), wer trägt sie
+ * (Menschen, Agenten getrennt) und was ist im Einzelnen gebucht (Protokoll).
+ * Agenten buchen viele Minuten-Takte — im Protokoll je Agent und Tag eine Zeile, aufklappbar.
+ * Kein Geld: Abrechnung wird hier (noch) nicht genutzt.
+ */
 class Index extends Component
 {
     public $search = '';
-    public $selectedEntityTypeId = null;
-    public $selectedEntityId = null;
     public $selectedUserId = null;
     public $dateFrom = null;
     public $dateTo = null;
-    public $showBilledOnly = false;
 
-    /** Sichtbare Tage der Tabelle; Summen und Einheiten-Übersicht zählen immer den ganzen Zeitraum. */
+    /** Gewählter Bereich (Schlüssel aus areas()), filtert Personen und Protokoll. */
+    public ?string $area = null;
+
+    /** Sichtbare Tage im Protokoll; Übersicht zählt immer den ganzen Zeitraum. */
     public int $daysShown = self::DAYS_PAGE;
 
     private const DAYS_PAGE = 7;
 
     public function mount()
     {
-        $this->dateFrom = now()->startOfMonth()->format('Y-m-d');
-        $this->dateTo = now()->endOfMonth()->format('Y-m-d');
+        $this->setPeriod('month');
     }
+
+    public function setPeriod(string $period): void
+    {
+        [$from, $to] = match ($period) {
+            'week' => [now()->startOfWeek(), now()->endOfWeek()],
+            'last_month' => [now()->subMonthNoOverflow()->startOfMonth(), now()->subMonthNoOverflow()->endOfMonth()],
+            'quarter' => [now()->startOfQuarter(), now()->endOfQuarter()],
+            default => [now()->startOfMonth(), now()->endOfMonth()],
+        };
+        $this->dateFrom = $from->format('Y-m-d');
+        $this->dateTo = $to->format('Y-m-d');
+        $this->area = null;
+        $this->daysShown = self::DAYS_PAGE;
+    }
+
+    public function setArea(?string $key): void
+    {
+        $this->area = $this->area === $key ? null : $key;
+        $this->daysShown = self::DAYS_PAGE;
+    }
+
+    #[On('perspective-switched')]
+    public function onPerspectiveSwitched(): void
+    {
+        $this->area = null;
+        unset($this->perspective, $this->areaOf);
+    }
+
+    // ── Umfang ─────────────────────────────────────────────────
 
     #[Computed]
     public function rootTeam()
     {
-        $user = Auth::user();
-        $baseTeam = $user->currentTeamRelation;
-
-        if (!$baseTeam) {
-            return null;
-        }
-
-        return $baseTeam->getRootTeam();
+        return Auth::user()?->currentTeamRelation?->getRootTeam();
     }
 
     #[Computed]
     public function relevantTeamIds()
     {
         $rootTeam = $this->rootTeam;
-
-        if (!$rootTeam) {
+        if (! $rootTeam) {
             return [];
         }
-
         $teamIds = [$rootTeam->id];
         $this->collectChildTeamIds($rootTeam, $teamIds);
 
@@ -62,87 +94,368 @@ class Index extends Component
 
     protected function collectChildTeamIds(Team $team, array &$teamIds)
     {
-        $childTeams = $team->childTeams()->get();
-
-        foreach ($childTeams as $childTeam) {
+        foreach ($team->childTeams()->get() as $childTeam) {
             $teamIds[] = $childTeam->id;
             $this->collectChildTeamIds($childTeam, $teamIds);
         }
     }
 
     #[Computed]
-    public function timeEntries()
+    public function perspective(): ?OrganizationEntity
     {
-        $teamIds = $this->relevantTeamIds;
+        $teamId = Auth::user()?->currentTeam?->id;
 
-        if (empty($teamIds)) {
-            return collect();
+        return $teamId ? PerspectiveService::getActiveEntity($teamId) : null;
+    }
+
+    /**
+     * Einheit → Bereich, in dem sie liegt (direktes Kind der Perspektive).
+     * Die Perspektive selbst → 'root'. Was nicht darunter liegt, fehlt.
+     */
+    #[Computed]
+    public function areaOf(): array
+    {
+        $root = $this->perspective;
+        if (! $root) {
+            return [];
+        }
+        $ids = resolve(EntityHierarchyService::class)->getAllDescendantMap([$root->id])[$root->id] ?? [];
+        $parent = OrganizationEntity::whereIn('id', $ids)->pluck('parent_entity_id', 'id')->all();
+
+        $map = [$root->id => 'root'];
+        foreach ($ids as $id) {
+            $cur = $id;
+            for ($i = 0; $i < 50 && isset($parent[$cur]) && (int) $parent[$cur] !== $root->id; $i++) {
+                $cur = (int) $parent[$cur];
+            }
+            $map[$id] = 'entity:' . $cur;
         }
 
+        return $map;
+    }
+
+    /** IDs der Agenten (KI-Nutzer). */
+    #[Computed]
+    public function agentUserIds(): array
+    {
+        return \Platform\Core\Models\User::where('type', 'ai_user')->pluck('id')->all();
+    }
+
+    protected function isAgent(OrganizationTimeEntry $e): bool
+    {
+        return in_array((int) $e->user_id, $this->agentUserIds, true) || ((($e->metadata ?? [])['source'] ?? null) === 'agent');
+    }
+
+    /** Effektives Ende: nicht in der Zukunft — sonst vergleicht man einen halben mit einem ganzen Monat. */
+    protected function periodBounds(): array
+    {
+        $from = Carbon::parse($this->dateFrom ?: now()->startOfMonth())->startOfDay();
+        $to = Carbon::parse($this->dateTo ?: now())->endOfDay();
+        if ($to->isFuture()) {
+            $to = now()->endOfDay();
+        }
+        if ($to->lt($from)) {
+            $to = $from->copy()->endOfDay();
+        }
+
+        return [$from, $to];
+    }
+
+    protected function baseQuery(Carbon $from, Carbon $to)
+    {
         $query = OrganizationTimeEntry::query()
-            ->whereIn('team_id', $teamIds)
+            ->whereIn('team_id', $this->relevantTeamIds ?: [0])
             ->resolvableContext()
-            ->with(['user', 'team', 'context'])
-            ->orderBy('work_date', 'desc')
-            ->orderBy('created_at', 'desc');
-
-        if ($this->search) {
-            $query->where(function($q) {
-                $q->where('note', 'like', '%' . $this->search . '%')
-                  ->orWhereHas('user', function($q) {
-                      $q->where('name', 'like', '%' . $this->search . '%')
-                        ->orWhere('email', 'like', '%' . $this->search . '%');
-                  });
-            });
-        }
+            ->whereBetween('work_date', [$from->toDateString(), $to->toDateString()]);
 
         if ($this->selectedUserId) {
             $query->where('user_id', $this->selectedUserId);
         }
-
-        if ($this->dateFrom) {
-            $query->where('work_date', '>=', $this->dateFrom);
+        if ($this->search) {
+            $query->where(function ($q) {
+                $q->where('note', 'like', '%' . $this->search . '%')
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', '%' . $this->search . '%'));
+            });
         }
 
-        if ($this->dateTo) {
-            $query->where('work_date', '<=', $this->dateTo);
+        return $query;
+    }
+
+    #[Computed]
+    public function timeEntries()
+    {
+        if (empty($this->relevantTeamIds)) {
+            return collect();
+        }
+        [$from, $to] = $this->periodBounds();
+
+        return $this->baseQuery($from, $to)
+            ->with(['user', 'context'])
+            ->orderBy('work_date', 'desc')
+            ->orderBy('created_at', 'desc')
+            ->get();
+    }
+
+    /** Bereichs-Schlüssel je Eintrag: 'entity:{id}', 'root', 'outside' oder 'none'. */
+    protected function areaKey(OrganizationTimeEntry $e): string
+    {
+        $entity = $this->contextToEntityMap[($e->context_type ?? '') . ':' . ($e->context_id ?? 0)] ?? null;
+        if (! $entity) {
+            return 'none';
         }
 
-        if ($this->showBilledOnly) {
-            $query->where('is_billed', true);
+        return $this->areaOf[$entity->id] ?? 'outside';
+    }
+
+    #[Computed]
+    public function areaFilteredEntries(): Collection
+    {
+        $entries = $this->timeEntries;
+
+        return $this->area ? $entries->filter(fn ($e) => $this->areaKey($e) === $this->area)->values() : $entries;
+    }
+
+    // ── Übersicht ──────────────────────────────────────────────
+
+    #[Computed]
+    public function summary(): array
+    {
+        $entries = $this->timeEntries;
+        $agent = $entries->filter(fn ($e) => $this->isAgent($e))->sum('minutes');
+        $total = (int) $entries->sum('minutes');
+        $none = (int) $entries->filter(fn ($e) => $this->areaKey($e) === 'none')->sum('minutes');
+
+        // Vorperiode: gleich lang, direkt davor
+        [$from, $to] = $this->periodBounds();
+        $days = (int) round($from->diffInDays($to->copy()->startOfDay())) + 1;
+        $prevTo = $from->copy()->subDay()->endOfDay();
+        $prevFrom = $prevTo->copy()->subDays($days - 1)->startOfDay();
+        $prev = ['human' => 0, 'agent' => 0];
+        if (! empty($this->relevantTeamIds)) {
+            foreach ($this->baseQuery($prevFrom, $prevTo)->get(['id', 'user_id', 'minutes', 'metadata']) as $e) {
+                $prev[$this->isAgent($e) ? 'agent' : 'human'] += (int) $e->minutes;
+            }
         }
 
-        return $query->get();
+        return [
+            'total' => $total,
+            'human' => $total - (int) $agent,
+            'agent' => (int) $agent,
+            'none' => $none,
+            'prev' => $prev,
+            'from' => $from,
+            'to' => $to,
+            'prev_from' => $prevFrom,
+            'prev_to' => $prevTo,
+        ];
+    }
+
+    /** Wohin geht die Zeit: je Bereich Stunden, Anteil Agenten und die größten Einheiten darin. */
+    #[Computed]
+    public function areas(): array
+    {
+        $root = $this->perspective;
+        $rows = [];
+        foreach ($this->timeEntries as $e) {
+            $key = $this->areaKey($e);
+            $rows[$key] ??= ['key' => $key, 'minutes' => 0, 'agent' => 0, 'units' => []];
+            $rows[$key]['minutes'] += (int) $e->minutes;
+            if ($this->isAgent($e)) {
+                $rows[$key]['agent'] += (int) $e->minutes;
+            }
+            $entity = $this->contextToEntityMap[($e->context_type ?? '') . ':' . ($e->context_id ?? 0)] ?? null;
+            if ($entity && 'entity:' . $entity->id !== $key) {
+                $rows[$key]['units'][$entity->id] ??= ['name' => $entity->name, 'minutes' => 0];
+                $rows[$key]['units'][$entity->id]['minutes'] += (int) $e->minutes;
+            }
+        }
+
+        $areaIds = collect(array_keys($rows))->filter(fn ($k) => str_starts_with($k, 'entity:'))->map(fn ($k) => (int) substr($k, 7));
+        $entities = OrganizationEntity::with('type:id,name')->whereIn('id', $areaIds)->get(['id', 'name', 'entity_type_id'])->keyBy('id');
+
+        $out = collect($rows)->map(function ($r) use ($entities, $root) {
+            $entity = str_starts_with($r['key'], 'entity:') ? $entities[(int) substr($r['key'], 7)] ?? null : null;
+            $r['name'] = match ($r['key']) {
+                'root' => ($root?->name ?? 'Perspektive') . ' direkt',
+                'outside' => 'Außerhalb der Perspektive',
+                'none' => 'Nicht verknüpft',
+                default => $entity?->name ?? 'Unbekannt',
+            };
+            $r['type'] = $entity?->type?->name;
+            $r['href'] = $entity ? route('organization.entities.show', $entity) : null;
+            $r['units'] = collect($r['units'])->sortByDesc('minutes')->take(3)->values()->all();
+
+            return $r;
+        });
+
+        // Echte Bereiche nach Stunden, die Sonderzeilen ans Ende
+        $order = ['root' => 1, 'outside' => 2, 'none' => 3];
+
+        return $out->sortBy(fn ($r) => [($order[$r['key']] ?? 0), -$r['minutes']])->values()->all();
+    }
+
+    /** Wer trägt: Menschen und Agenten getrennt, im gewählten Bereich. */
+    #[Computed]
+    public function people(): array
+    {
+        $out = ['human' => [], 'agent' => []];
+        foreach ($this->areaFilteredEntries->groupBy('user_id') as $list) {
+            $user = $list->first()->user;
+            $kind = $this->isAgent($list->first()) ? 'agent' : 'human';
+            $out[$kind][] = [
+                'id' => $user?->id,
+                'name' => $this->name($user?->name) ?? 'Unbekannt',
+                'avatar' => $user?->avatar ? $user->avatarUrl() : null,
+                'minutes' => (int) $list->sum('minutes'),
+                'count' => $list->count(),
+            ];
+        }
+        foreach ($out as $k => $list) {
+            $out[$k] = collect($list)->sortByDesc('minutes')->values()->all();
+        }
+
+        return $out;
     }
 
     /**
-     * Filtert timeEntries nach Entity/EntityType Selection.
-     * Wenn kein Entity-Filter aktiv, werden alle Entries zurückgegeben.
+     * Nicht verknüpft — was man beheben kann: gruppiert nach dem Objekt, das man an eine
+     * Einheit hängen würde (bei Aufgaben das Projekt). Höchstens fünf.
      */
     #[Computed]
-    public function filteredTimeEntries()
+    public function unlinked(): array
     {
-        $entries = $this->timeEntries;
-        $entityMap = $this->contextToEntityMap;
-
-        if (!$this->selectedEntityId && !$this->selectedEntityTypeId) {
-            return $entries;
+        $entries = $this->timeEntries->filter(fn ($e) => $this->areaKey($e) === 'none' && $e->context);
+        if ($entries->isEmpty()) {
+            return [];
+        }
+        $aliasOf = array_flip(Relation::morphMap());
+        $registry = app(\Platform\Organization\Services\EntityLinkRegistry::class);
+        $parentOf = [];
+        $groups = [];
+        foreach ($entries as $e) {
+            $key = $e->context_type . ':' . $e->context_id;
+            if (! array_key_exists($key, $parentOf)) {
+                $parentOf[$key] = null;
+                try {
+                    $p = $registry->contextParent($aliasOf[$e->context_type] ?? $e->context_type, $e->context);
+                    $class = $p ? (Relation::getMorphedModel($p[0]) ?? $p[0]) : null;
+                    $model = $class && class_exists($class) ? $class::find($p[1]) : null;
+                    if ($model) {
+                        $parentOf[$key] = [$p[0] . ':' . $p[1], $this->displayName($model), $this->kindLabel($class)];
+                    }
+                } catch (\Throwable) {
+                }
+            }
+            [$gKey, $gName, $gKind] = $parentOf[$key] ?? [$key, $this->displayName($e->context), $this->kindLabel($e->context_type)];
+            $groups[$gKey] ??= ['name' => $gName, 'kind' => $gKind, 'minutes' => 0, 'count' => 0];
+            $groups[$gKey]['minutes'] += (int) $e->minutes;
+            $groups[$gKey]['count']++;
         }
 
-        return $entries->filter(function($entry) use ($entityMap) {
-            $key = ($entry->context_type ?? '') . ':' . ($entry->context_id ?? 0);
-            $entity = $entityMap[$key] ?? null;
+        return collect($groups)->sortByDesc('minutes')->take(5)->values()->all();
+    }
 
-            if ($this->selectedEntityId) {
-                return $entity && $entity->id == $this->selectedEntityId;
-            }
+    // ── Protokoll ──────────────────────────────────────────────
 
-            if ($this->selectedEntityTypeId) {
-                return $entity && $entity->entity_type_id == $this->selectedEntityTypeId;
-            }
+    /** Tag → Einträge der Menschen + je Agent eine Sammelzeile. */
+    #[Computed]
+    public function days(): Collection
+    {
+        return $this->areaFilteredEntries
+            ->groupBy(fn ($e) => $e->work_date->format('Y-m-d'))
+            ->map(function ($list, $key) {
+                [$agents, $humans] = $list->partition(fn ($e) => $this->isAgent($e));
 
-            return true;
-        })->values();
+                return [
+                    'key' => $key,
+                    'date' => $list->first()->work_date,
+                    'minutes' => (int) $list->sum('minutes'),
+                    'humans' => $humans->map(fn ($e) => $this->row($e))->values()->all(),
+                    'agents' => $agents->groupBy('user_id')->map(fn ($g) => [
+                        'name' => $this->name($g->first()->user?->name) ?? 'Agent',
+                        'minutes' => (int) $g->sum('minutes'),
+                        'count' => $g->count(),
+                        'rows' => $g->map(fn ($e) => $this->row($e))->values()->all(),
+                    ])->sortByDesc('minutes')->values()->all(),
+                ];
+            })
+            ->sortByDesc('key')->values();
+    }
+
+    protected function row(OrganizationTimeEntry $e): array
+    {
+        $entity = $this->contextToEntityMap[($e->context_type ?? '') . ':' . ($e->context_id ?? 0)] ?? null;
+
+        return [
+            'id' => $e->id,
+            'name' => $this->name($e->user?->name) ?? 'Unbekannt',
+            'avatar' => $e->user?->avatar ? $e->user->avatarUrl() : null,
+            'what' => $e->context ? $this->displayName($e->context) : null,
+            'kind' => $e->context_type ? $this->kindLabel($e->context_type) : null,
+            'unit' => $entity?->name,
+            'note' => $e->note,
+            'minutes' => (int) $e->minutes,
+        ];
+    }
+
+    public function loadMoreDays(): void
+    {
+        $this->daysShown += self::DAYS_PAGE;
+    }
+
+    public function updated($property): void
+    {
+        if ($property !== 'daysShown') {
+            $this->daysShown = self::DAYS_PAGE;
+        }
+    }
+
+    #[Computed]
+    public function availableUsers()
+    {
+        $teamIds = $this->relevantTeamIds;
+        if (empty($teamIds)) {
+            return collect();
+        }
+
+        return \Platform\Core\Models\User::whereHas('teams', fn ($q) => $q->whereIn('teams.id', $teamIds))
+            ->orderBy('name')->get(['id', 'name'])
+            ->map(fn ($u) => ['value' => $u->id, 'label' => $this->name($u->name)]);
+    }
+
+    // ── Helfer ─────────────────────────────────────────────────
+
+    /** „MAX WALTER" → „Max Walter"; gemischte Schreibweise bleibt. */
+    protected function name(?string $name): ?string
+    {
+        $name = $name !== null ? trim($name) : null;
+        if (! $name) {
+            return null;
+        }
+
+        return mb_strtoupper($name) === $name ? mb_convert_case(mb_strtolower($name), MB_CASE_TITLE) : $name;
+    }
+
+    protected function displayName($model): ?string
+    {
+        return $model instanceof \Platform\Core\Contracts\HasDisplayName
+            ? $model->getDisplayName()
+            : ($model->name ?? $model->title ?? null);
+    }
+
+    /** Lesbare Art statt Klassenname: PlannerTask → Aufgabe. */
+    protected function kindLabel(string $type): string
+    {
+        $base = class_basename(Relation::getMorphedModel($type) ?? $type);
+
+        return match (true) {
+            str_ends_with($base, 'Task') => 'Aufgabe',
+            str_ends_with($base, 'Project') => 'Projekt',
+            str_ends_with($base, 'Ticket'), str_ends_with($base, 'Issue') => 'Ticket',
+            str_ends_with($base, 'Package') => 'Paket',
+            str_ends_with($base, 'Meeting') => 'Meeting',
+            default => Str::headline($base),
+        };
     }
 
     /**
@@ -151,8 +464,6 @@ class Index extends Component
      * Löst nur die Objekte auf, die in den Einträgen vorkommen: erst ihre eigenen
      * Entity-Links, für den Rest die Eltern-Kette laut Modul (HasContextParent,
      * Task → Projekt, Issue → Package …), bis zu MAX_PARENT_HOPS Schritte.
-     * Vorher: alle Links aller trackbaren Typen der Plattform + je Projekt/Package
-     * ein find() samt aller Kinder (N+1) — bei jedem Seitenaufruf.
      */
     private const MAX_PARENT_HOPS = 3;
 
@@ -223,242 +534,6 @@ class Index extends Component
         }
 
         return collect($map);
-    }
-
-    /**
-     * Prüft ob ein Heroicon existiert, gibt den Namen zurück oder null als Fallback.
-     */
-    private array $heroiconMemo = [];
-
-    protected function resolveHeroicon(string $iconName): ?string
-    {
-        if (array_key_exists($iconName, $this->heroiconMemo)) {
-            return $this->heroiconMemo[$iconName];
-        }
-
-        try {
-            app(\BladeUI\Icons\Factory::class)->svg('heroicon-o-' . $iconName);
-            return $this->heroiconMemo[$iconName] = $iconName;
-        } catch (\Exception $e) {
-            return $this->heroiconMemo[$iconName] = null;
-        }
-    }
-
-    /**
-     * Hilfsmethode: Löst eine Entry zu ihrem Entity-Gruppenschlüssel auf.
-     */
-    protected function resolveEntityGroupKey($entry, $entityMap): string
-    {
-        $key = ($entry->context_type ?? '') . ':' . ($entry->context_id ?? 0);
-        $entity = $entityMap[$key] ?? null;
-        return $entity ? 'entity:' . $entity->id : 'none';
-    }
-
-    /**
-     * Hilfsmethode: Baut Entity-Info für eine Gruppe aus Entries.
-     */
-    protected function buildEntityGroupInfo(string $groupKey, $entries, $entityMap): array
-    {
-        $entityName = 'Nicht verknüpft';
-        $entityType = null;
-        $entityModel = null;
-        $entityTypeIcon = null;
-
-        if (str_starts_with($groupKey, 'entity:')) {
-            $entityId = (int) substr($groupKey, 7);
-            foreach ($entries as $entry) {
-                $key = ($entry->context_type ?? '') . ':' . ($entry->context_id ?? 0);
-                $entity = $entityMap[$key] ?? null;
-                if ($entity && $entity->id === $entityId) {
-                    $entityName = $entity->name;
-                    $entityModel = $entity;
-                    $entityType = $entity->type;
-                    $rawIcon = $entityType->icon ?? null;
-                    $entityTypeIcon = $rawIcon ? $this->resolveHeroicon($rawIcon) : null;
-                    break;
-                }
-            }
-        }
-
-        return [
-            'entity_name' => $entityName,
-            'entity_model' => $entityModel,
-            'entity_type' => $entityType,
-            'entity_type_icon' => $entityTypeIcon,
-            'entries' => $entries,
-            'total_minutes' => $entries->sum('minutes'),
-            'total_amount_cents' => $entries->sum('amount_cents'),
-        ];
-    }
-
-    /**
-     * Dashboard Tiles: Gruppiert nach Entity (statt Team).
-     */
-    #[Computed]
-    public function timeEntriesGroupedByEntity()
-    {
-        $entityMap = $this->contextToEntityMap;
-        $entries = $this->filteredTimeEntries;
-
-        $grouped = $entries->groupBy(function($entry) use ($entityMap) {
-            return $this->resolveEntityGroupKey($entry, $entityMap);
-        });
-
-        return $grouped->map(function($groupEntries, $groupKey) use ($entityMap) {
-            return $this->buildEntityGroupInfo($groupKey, $groupEntries, $entityMap);
-        })->sortBy('entity_name')->values();
-    }
-
-    /**
-     * Tabelle: Datum → Entity → Entries (statt Datum → Team → Entity).
-     */
-    #[Computed]
-    public function timeEntriesGroupedByDateAndEntity()
-    {
-        $entityMap = $this->contextToEntityMap;
-        $entries = $this->filteredTimeEntries;
-
-        $groupedByDate = $entries->groupBy(function($entry) {
-            return $entry->work_date->format('Y-m-d');
-        });
-
-        return $groupedByDate->map(function($dateEntries, $dateKey) use ($entityMap) {
-            $workDate = $dateEntries->first()->work_date;
-
-            $groupedByEntity = $dateEntries->groupBy(function($entry) use ($entityMap) {
-                return $this->resolveEntityGroupKey($entry, $entityMap);
-            });
-
-            $entityGroups = $groupedByEntity->map(function($groupEntries, $groupKey) use ($entityMap) {
-                $info = $this->buildEntityGroupInfo($groupKey, $groupEntries, $entityMap);
-
-                // Kontext-Details für jede Entry innerhalb der Entity-Gruppe
-                $info['context_details'] = $groupEntries->map(function($entry) {
-                    if (!$entry->context) return null;
-                    $contextName = $entry->context instanceof \Platform\Core\Contracts\HasDisplayName
-                        ? $entry->context->getDisplayName()
-                        : ($entry->context->name ?? $entry->context->title ?? null);
-                    return [
-                        'type' => class_basename($entry->context_type),
-                        'name' => $contextName,
-                        'id' => $entry->context_id,
-                    ];
-                })->filter()->unique(fn($item) => ($item['type'] ?? '') . ':' . ($item['id'] ?? 0))->values();
-
-                $sourceModules = $groupEntries->map(fn($e) => $e->source_module)->filter()->unique()->values();
-                $info['source_module_title'] = null;
-                if ($sourceModules->count() === 1) {
-                    $moduleKey = $sourceModules->first();
-                    $module = \Platform\Core\PlatformCore::getModule($moduleKey);
-                    $info['source_module_title'] = ($module && isset($module['title'])) ? $module['title'] : ucfirst($moduleKey);
-                }
-
-                return $info;
-            })->sortBy('entity_name')->values();
-
-            return [
-                'date' => $workDate,
-                'date_key' => $dateKey,
-                'entity_groups' => $entityGroups,
-                'total_minutes' => $dateEntries->sum('minutes'),
-                'total_amount_cents' => $dateEntries->sum('amount_cents'),
-            ];
-        })->sortByDesc('date_key')->values();
-    }
-
-    #[Computed]
-    public function availableEntityTypes()
-    {
-        return OrganizationEntityType::active()->ordered()->get();
-    }
-
-    #[Computed]
-    public function availableEntities()
-    {
-        $query = OrganizationEntity::active()
-            ->with('type')
-            ->orderBy('name');
-
-        if ($this->selectedEntityTypeId) {
-            $query->where('entity_type_id', $this->selectedEntityTypeId);
-        }
-
-        return $query->get();
-    }
-
-    #[Computed]
-    public function availableUsers()
-    {
-        $teamIds = $this->relevantTeamIds;
-
-        if (empty($teamIds)) {
-            return collect();
-        }
-
-        return \Platform\Core\Models\User::whereHas('teams', function($q) use ($teamIds) {
-            $q->whereIn('teams.id', $teamIds);
-        })
-        ->orderBy('name')
-        ->get();
-    }
-
-    #[Computed]
-    public function totalMinutes()
-    {
-        return $this->filteredTimeEntries->sum('minutes');
-    }
-
-    #[Computed]
-    public function totalBilledMinutes()
-    {
-        return $this->filteredTimeEntries->where('is_billed', true)->sum('minutes');
-    }
-
-    #[Computed]
-    public function totalAmountCents()
-    {
-        return $this->filteredTimeEntries->sum('amount_cents');
-    }
-
-    #[Computed]
-    public function totalBilledAmountCents()
-    {
-        return $this->filteredTimeEntries->where('is_billed', true)->sum('amount_cents');
-    }
-
-    #[Computed]
-    public function totalUnbilledMinutes()
-    {
-        return $this->totalMinutes - $this->totalBilledMinutes;
-    }
-
-    #[Computed]
-    public function totalUnbilledAmountCents()
-    {
-        return $this->totalAmountCents - $this->totalBilledAmountCents;
-    }
-
-    #[Computed]
-    public function visibleDateGroups()
-    {
-        return $this->timeEntriesGroupedByDateAndEntity->take($this->daysShown);
-    }
-
-    public function loadMoreDays(): void
-    {
-        $this->daysShown += self::DAYS_PAGE;
-    }
-
-    public function updated($property): void
-    {
-        if ($property !== 'daysShown') {
-            $this->daysShown = self::DAYS_PAGE;
-        }
-    }
-
-    public function updatedSelectedEntityTypeId()
-    {
-        $this->selectedEntityId = null;
     }
 
     public function render()

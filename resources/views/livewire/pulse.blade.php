@@ -40,72 +40,6 @@
         </x-ui-page-actionbar>
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Confidence" width="w-72" :defaultOpen="true" side="left">
-            <div class="p-5 space-y-5">
-                {{-- Confidence-Verteilung --}}
-                <div>
-                    <h3 class="text-xs font-bold text-[var(--ui-secondary)] uppercase tracking-wider mb-3">Vertrauen in Daten</h3>
-                    <div class="space-y-2 text-sm">
-                        <div class="flex items-center justify-between py-2 px-3 rounded-md bg-emerald-50 border border-emerald-200">
-                            <span class="text-emerald-700">Hoch (75–100)</span>
-                            <span class="font-bold text-emerald-700">{{ $byConfidence['high_75_100'] }}</span>
-                        </div>
-                        <div class="flex items-center justify-between py-2 px-3 rounded-md bg-amber-50 border border-amber-200">
-                            <span class="text-amber-700">Mittel (50–74)</span>
-                            <span class="font-bold text-amber-700">{{ $byConfidence['medium_50_74'] }}</span>
-                        </div>
-                        <div class="flex items-center justify-between py-2 px-3 rounded-md bg-orange-50 border border-orange-200">
-                            <span class="text-orange-700">Niedrig (25–49)</span>
-                            <span class="font-bold text-orange-700">{{ $byConfidence['low_25_49'] }}</span>
-                        </div>
-                        <div class="flex items-center justify-between py-2 px-3 rounded-md bg-zinc-50 border border-zinc-200">
-                            <span class="text-zinc-600">Keine (0–24)</span>
-                            <span class="font-bold text-zinc-600">{{ $byConfidence['none_0_24'] }}</span>
-                        </div>
-                    </div>
-                </div>
-
-                {{-- Per-Modul-Übersicht --}}
-                @if(!empty($perModule))
-                    <div>
-                        <h3 class="text-xs font-bold text-[var(--ui-secondary)] uppercase tracking-wider mb-3">Pro Modul</h3>
-                        <div class="space-y-3">
-                            @foreach($perModule as $mod => $stats)
-                                <div class="p-3 rounded-md border border-[var(--ui-border)]/40 bg-[var(--ui-muted-5)]">
-                                    <div class="flex items-center justify-between mb-2">
-                                        <div class="flex items-center gap-1.5">
-                                            @svg($moduleIcon[$mod] ?? 'heroicon-o-cube', 'w-4 h-4 text-[var(--ui-secondary)]')
-                                            <span class="text-sm font-semibold text-[var(--ui-secondary)]">{{ $stats['label'] }}</span>
-                                        </div>
-                                        <span class="text-xs text-[var(--ui-muted)]">{{ $stats['total'] }}</span>
-                                    </div>
-                                    @php
-                                        $total = max(1, $stats['total']);
-                                        $rPct = round($stats['byColor']['red'] / $total * 100);
-                                        $yPct = round($stats['byColor']['yellow'] / $total * 100);
-                                        $gPct = round($stats['byColor']['green'] / $total * 100);
-                                        $xPct = max(0, 100 - $rPct - $yPct - $gPct);
-                                    @endphp
-                                    <div class="flex h-2 rounded overflow-hidden">
-                                        @if($rPct > 0)<div class="bg-rose-500" style="width: {{ $rPct }}%"></div>@endif
-                                        @if($yPct > 0)<div class="bg-amber-400" style="width: {{ $yPct }}%"></div>@endif
-                                        @if($gPct > 0)<div class="bg-emerald-500" style="width: {{ $gPct }}%"></div>@endif
-                                        @if($xPct > 0)<div class="bg-zinc-300" style="width: {{ $xPct }}%"></div>@endif
-                                    </div>
-                                    @if($stats['avgScore'] !== null)
-                                        <div class="text-[10px] text-[var(--ui-muted)] mt-2">
-                                            Ø Score: <span class="font-semibold text-[var(--ui-secondary)]">{{ round($stats['avgScore']) }}</span>
-                                        </div>
-                                    @endif
-                                </div>
-                            @endforeach
-                        </div>
-                    </div>
-                @endif
-            </div>
-        </x-ui-page-sidebar>
-    </x-slot>
 
     <x-ui-page-container>
     <div wire:poll.60s class="space-y-6">
@@ -132,6 +66,70 @@
                 <div class="text-4xl font-bold text-zinc-600 mt-1">{{ $totalByColor['gray'] }}</div>
                 <div class="text-xs text-zinc-600/70 mt-1">Karteileichen</div>
             </div>
+        </div>
+
+        {{-- ═══════════ Vertrauen in Daten · Pro Modul ═══════════ --}}
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {{-- Confidence-Verteilung --}}
+            <div>
+                <h3 class="text-xs font-bold text-[var(--ui-secondary)] uppercase tracking-wider mb-3">Vertrauen in Daten</h3>
+                <div class="space-y-2 text-sm">
+                    <div class="flex items-center justify-between py-2 px-3 rounded-md bg-emerald-50 border border-emerald-200">
+                        <span class="text-emerald-700">Hoch (75–100)</span>
+                        <span class="font-bold text-emerald-700">{{ $byConfidence['high_75_100'] }}</span>
+                    </div>
+                    <div class="flex items-center justify-between py-2 px-3 rounded-md bg-amber-50 border border-amber-200">
+                        <span class="text-amber-700">Mittel (50–74)</span>
+                        <span class="font-bold text-amber-700">{{ $byConfidence['medium_50_74'] }}</span>
+                    </div>
+                    <div class="flex items-center justify-between py-2 px-3 rounded-md bg-orange-50 border border-orange-200">
+                        <span class="text-orange-700">Niedrig (25–49)</span>
+                        <span class="font-bold text-orange-700">{{ $byConfidence['low_25_49'] }}</span>
+                    </div>
+                    <div class="flex items-center justify-between py-2 px-3 rounded-md bg-zinc-50 border border-zinc-200">
+                        <span class="text-zinc-600">Keine (0–24)</span>
+                        <span class="font-bold text-zinc-600">{{ $byConfidence['none_0_24'] }}</span>
+                    </div>
+                </div>
+            </div>
+
+            {{-- Per-Modul-Übersicht --}}
+            @if(!empty($perModule))
+                <div>
+                    <h3 class="text-xs font-bold text-[var(--ui-secondary)] uppercase tracking-wider mb-3">Pro Modul</h3>
+                    <div class="space-y-3">
+                        @foreach($perModule as $mod => $stats)
+                            <div class="p-3 rounded-md border border-[var(--ui-border)]/40 bg-[var(--ui-muted-5)]">
+                                <div class="flex items-center justify-between mb-2">
+                                    <div class="flex items-center gap-1.5">
+                                        @svg($moduleIcon[$mod] ?? 'heroicon-o-cube', 'w-4 h-4 text-[var(--ui-secondary)]')
+                                        <span class="text-sm font-semibold text-[var(--ui-secondary)]">{{ $stats['label'] }}</span>
+                                    </div>
+                                    <span class="text-xs text-[var(--ui-muted)]">{{ $stats['total'] }}</span>
+                                </div>
+                                @php
+                                    $total = max(1, $stats['total']);
+                                    $rPct = round($stats['byColor']['red'] / $total * 100);
+                                    $yPct = round($stats['byColor']['yellow'] / $total * 100);
+                                    $gPct = round($stats['byColor']['green'] / $total * 100);
+                                    $xPct = max(0, 100 - $rPct - $yPct - $gPct);
+                                @endphp
+                                <div class="flex h-2 rounded overflow-hidden">
+                                    @if($rPct > 0)<div class="bg-rose-500" style="width: {{ $rPct }}%"></div>@endif
+                                    @if($yPct > 0)<div class="bg-amber-400" style="width: {{ $yPct }}%"></div>@endif
+                                    @if($gPct > 0)<div class="bg-emerald-500" style="width: {{ $gPct }}%"></div>@endif
+                                    @if($xPct > 0)<div class="bg-zinc-300" style="width: {{ $xPct }}%"></div>@endif
+                                </div>
+                                @if($stats['avgScore'] !== null)
+                                    <div class="text-[10px] text-[var(--ui-muted)] mt-2">
+                                        Ø Score: <span class="font-semibold text-[var(--ui-secondary)]">{{ round($stats['avgScore']) }}</span>
+                                    </div>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
         </div>
 
         {{-- ═══════════ Pro Team ═══════════ --}}

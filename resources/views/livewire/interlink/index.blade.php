@@ -8,24 +8,6 @@
         <x-ui-page-navbar title="Interlinks" icon="heroicon-o-arrows-right-left" />
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Filter" width="w-64" :defaultOpen="true" side="left">
-            <div class="flex flex-col gap-3 p-3">
-                <x-nx-input-select name="selectedCategoryId" label="Kategorie" size="sm" wire:model.live="selectedCategoryId"
-                    :options="$this->availableCategories" optionValue="id" optionLabel="name" nullable nullLabel="Alle" />
-                <x-nx-input-select name="selectedTypeId" label="Typ" size="sm" wire:model.live="selectedTypeId"
-                    :options="$this->availableTypes" optionValue="id" optionLabel="name" nullable nullLabel="Alle" />
-                <div class="border-t border-[color:var(--nx-line)] pt-3">
-                    <div class="flex flex-col gap-1 text-xs text-[color:var(--nx-muted)]">
-                        <div class="flex justify-between"><span>Gesamt</span><span class="tabular-nums text-[color:var(--nx-text)]">{{ $stats['total'] }}</span></div>
-                        <div class="flex justify-between"><span>Aktiv</span><span class="tabular-nums text-[color:var(--nx-text)]">{{ $stats['active'] }}</span></div>
-                        <div class="flex justify-between"><span>Inaktiv</span><span class="tabular-nums text-[color:var(--nx-text)]">{{ $stats['inactive'] }}</span></div>
-                        <div class="flex justify-between"><span>Bidirektional</span><span class="tabular-nums text-[color:var(--nx-text)]">{{ $stats['bidirectional'] }}</span></div>
-                    </div>
-                </div>
-            </div>
-        </x-ui-page-sidebar>
-    </x-slot>
 
     <x-slot name="actionbar">
         <x-ui-page-actionbar :breadcrumbs="[
@@ -36,6 +18,14 @@
                 <div class="flex items-center gap-3">
                     <div class="w-56">
                         <x-nx-input-text name="search" size="sm" placeholder="Suchen…" wire:model.live.debounce.400ms="search" />
+                    </div>
+                    <div class="w-40">
+                        <x-nx-input-select name="selectedCategoryId" size="sm" wire:model.live="selectedCategoryId"
+                            :options="$this->availableCategories" optionValue="id" optionLabel="name" nullable nullLabel="Alle Kategorien" />
+                    </div>
+                    <div class="w-40">
+                        <x-nx-input-select name="selectedTypeId" size="sm" wire:model.live="selectedTypeId"
+                            :options="$this->availableTypes" optionValue="id" optionLabel="name" nullable nullLabel="Alle Typen" />
                     </div>
                     <x-nx-input-checkbox label="Inaktive" wire:model.live="showInactive" />
                 </div>
@@ -49,6 +39,19 @@
 
     <x-ui-page-container width="contained">
         <div class="space-y-4">
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h1 class="m-0 text-2xl font-semibold tracking-tight text-[color:var(--nx-text)]">Interlinks</h1>
+                <span class="text-sm text-[color:var(--nx-muted)]">
+                    {{ $stats['active'] }} aktiv
+                    @if ($stats['inactive'] > 0)
+                        · {{ $stats['inactive'] }} inaktiv
+                    @endif
+                    @if ($stats['bidirectional'] > 0)
+                        · {{ $stats['bidirectional'] }} bidirektional
+                    @endif
+                </span>
+            </div>
+
             @if (session()->has('message'))
                 <x-nx-callout variant="success">{{ session('message') }}</x-nx-callout>
             @endif

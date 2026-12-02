@@ -3,18 +3,13 @@
         <x-ui-page-navbar title="Beziehungstypen" icon="heroicon-o-link" />
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Einstellungen" width="w-64" :defaultOpen="true" side="left">
-            @include('organization::livewire.settings.partials.nav', ['aktiv' => 'relation-types'])
-        </x-ui-page-sidebar>
-    </x-slot>
-
     <x-slot name="actionbar">
         <x-ui-page-actionbar :breadcrumbs="[
             ['label' => 'Organisation', 'href' => route('organization.dashboard'), 'icon' => 'building-office'],
             ['label' => 'Beziehungstypen'],
         ]">
             <x-slot name="left">
+                @include('organization::livewire.settings.partials.nav', ['aktiv' => 'relation-types'])
                 <div class="flex items-center gap-3">
                     <div class="w-56">
                         <x-nx-input-text name="search" size="sm" placeholder="Suchen…" wire:model.live.debounce.300ms="search" />

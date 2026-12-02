@@ -10,19 +10,6 @@
         <x-ui-page-navbar title="Plan-Zeiten" icon="heroicon-o-calendar" />
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Filter" width="w-64" :defaultOpen="true" side="left">
-            <div class="flex flex-col gap-3 p-3">
-                <x-nx-input-select name="selectedTeamId" label="Team" size="sm" wire:model.live="selectedTeamId"
-                    :options="$opts($this->availableTeams)" nullable nullLabel="Alle" />
-                <x-nx-input-select name="selectedUserId" label="Person" size="sm" wire:model.live="selectedUserId"
-                    :options="$opts($this->availableUsers)" nullable nullLabel="Alle" />
-                <div class="border-t border-[color:var(--nx-line)] pt-3">
-                    <x-nx-input-checkbox label="Nur inaktive" wire:model.live="showInactiveOnly" />
-                </div>
-            </div>
-        </x-ui-page-sidebar>
-    </x-slot>
 
     <x-slot name="actionbar">
         <x-ui-page-actionbar :breadcrumbs="[
@@ -30,8 +17,17 @@
             ['label' => 'Plan-Zeiten'],
         ]">
             <x-slot name="left">
-                <div class="w-64">
-                    <x-nx-input-text name="search" size="sm" placeholder="Notiz, Person oder Team…" wire:model.live.debounce.400ms="search" />
+                <div class="flex items-center gap-2">
+                    <div class="w-56">
+                        <x-nx-input-text name="search" size="sm" placeholder="Notiz, Person oder Team…" wire:model.live.debounce.400ms="search" />
+                    </div>
+                    <div class="w-40">
+                        <x-nx-input-select name="selectedTeamId" size="sm" wire:model.live="selectedTeamId" :options="$opts($this->availableTeams)" nullable nullLabel="Alle Teams" />
+                    </div>
+                    <div class="w-44">
+                        <x-nx-input-select name="selectedUserId" size="sm" wire:model.live="selectedUserId" :options="$opts($this->availableUsers)" nullable nullLabel="Alle Personen" />
+                    </div>
+                    <x-nx-input-checkbox label="Nur inaktive" wire:model.live="showInactiveOnly" />
                 </div>
             </x-slot>
         </x-ui-page-actionbar>

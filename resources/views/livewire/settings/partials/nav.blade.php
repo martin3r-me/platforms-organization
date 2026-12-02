@@ -1,10 +1,7 @@
-{{-- Zweite Sidebar der Einstellungen: alle Kategorien an einer Stelle.
-     Die Haupt-Sidebar hat dafür nur einen Eintrag „Einstellungen".
+{{-- Kategorien der Einstellungen als Menü in der Actionbar (left-Slot) — innere Sidebars
+     nutzen wir nicht mehr. Die Haupt-Sidebar hat nur einen Eintrag „Einstellungen".
 
-     Erwartet: $aktiv — Schlüssel der offenen Kategorie.
-
-     Eigenes Markup statt x-ui-sidebar-item: Das hängt an der Alpine-Variable
-     „collapsed" der Haupt-Sidebar, die es in der Seiten-Sidebar nicht gibt. --}}
+     Erwartet: $aktiv — Schlüssel der offenen Kategorie. --}}
 @php
     $gruppen = [
         'Struktur' => [
@@ -17,23 +14,19 @@
             ['key' => 'interlink-types',      'label' => 'Typen',                'icon' => 'heroicon-o-arrows-right-left',      'route' => 'organization.settings.interlink-types.index'],
         ],
     ];
-
-    $klassen = fn (bool $ist) => 'flex w-full items-center gap-3 rounded-md p-2 text-left text-sm font-medium transition-colors '
-        . ($ist
-            ? 'bg-[color:var(--nx-active)] font-semibold text-[color:var(--nx-text)]'
-            : 'text-[color:var(--nx-text)] hover:bg-[color:var(--nx-hover)]');
 @endphp
 
-<div class="flex flex-col gap-4 p-3">
+<x-nx-dropdown label="Einstellungen" align="start">
     @foreach ($gruppen as $label => $eintraege)
-        <div @class(['flex flex-col gap-1', 'border-t border-[color:var(--nx-line)] pt-3' => ! $loop->first])>
-            <span class="px-1 pb-1 text-xs font-medium tracking-wide text-[color:var(--nx-faint)]">{{ $label }}</span>
-            @foreach ($eintraege as $e)
-                <a href="{{ route($e['route']) }}" wire:navigate class="{{ $klassen(($aktiv ?? null) === $e['key']) }}">
-                    @svg($e['icon'], 'w-4 h-4 shrink-0 text-[color:var(--nx-muted)]')
-                    <span>{{ $e['label'] }}</span>
-                </a>
-            @endforeach
-        </div>
+        @unless ($loop->first)
+            <x-nx-dropdown-divider />
+        @endunless
+        <div class="px-2.5 pb-1 pt-1.5 text-xs font-medium text-[color:var(--nx-faint)]">{{ $label }}</div>
+        @foreach ($eintraege as $e)
+            <x-nx-dropdown-item :href="route($e['route'])" wire:navigate :class="($aktiv ?? null) === $e['key'] ? 'font-semibold bg-[color:var(--nx-active)]' : ''">
+                @svg($e['icon'], 'w-4 h-4 shrink-0 text-[color:var(--nx-muted)]')
+                {{ $e['label'] }}
+            </x-nx-dropdown-item>
+        @endforeach
     @endforeach
-</div>
+</x-nx-dropdown>

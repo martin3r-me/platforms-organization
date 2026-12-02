@@ -7,37 +7,6 @@
         <x-ui-page-navbar :title="$interlink->name" icon="heroicon-o-arrows-right-left" />
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Interlink" width="w-64" :defaultOpen="true" side="left">
-            <div class="flex flex-col gap-0.5 p-2">
-                <x-nx-property-row icon="heroicon-o-signal" label="Status">
-                    <x-nx-badge :variant="$interlink->is_active ? 'success' : 'neutral'" dot>{{ $interlink->is_active ? 'Aktiv' : 'Inaktiv' }}</x-nx-badge>
-                </x-nx-property-row>
-                <x-nx-property-row icon="heroicon-o-arrows-right-left" label="Richtung">
-                    {{ $interlink->is_bidirectional ? 'Bidirektional' : 'Einseitig' }}
-                </x-nx-property-row>
-                <x-nx-property-row icon="heroicon-o-tag" label="Kategorie">
-                    {{ $interlink->category?->name ?? '–' }}
-                </x-nx-property-row>
-                <x-nx-property-row icon="heroicon-o-squares-2x2" label="Typ">
-                    {{ $interlink->type?->name ?? '–' }}
-                </x-nx-property-row>
-                <x-nx-property-row icon="heroicon-o-calendar" label="Gültig">
-                    @if ($interlink->valid_from || $interlink->valid_to)
-                        {{ $interlink->valid_from?->format('d.m.Y') ?? '–' }} → {{ $interlink->valid_to?->format('d.m.Y') ?? '–' }}
-                    @else
-                        <span class="text-[color:var(--nx-faint)]">unbegrenzt</span>
-                    @endif
-                </x-nx-property-row>
-                <x-nx-property-row icon="heroicon-o-link" label="Beziehungen">
-                    {{ $links->count() }}
-                </x-nx-property-row>
-                <x-nx-property-row icon="heroicon-o-clock" label="Erstellt">
-                    {{ $interlink->created_at->format('d.m.Y H:i') }}
-                </x-nx-property-row>
-            </div>
-        </x-ui-page-sidebar>
-    </x-slot>
 
     <x-slot name="actionbar">
         <x-ui-page-actionbar :breadcrumbs="[
@@ -75,6 +44,12 @@
                 <h1 class="m-0 text-2xl font-semibold tracking-tight text-[color:var(--nx-text)]">{{ $interlink->name }}</h1>
                 <x-nx-badge :variant="$interlink->is_active ? 'success' : 'neutral'" dot>{{ $interlink->is_active ? 'Aktiv' : 'Inaktiv' }}</x-nx-badge>
             </div>
+            <p class="-mt-3 mb-0 text-sm text-[color:var(--nx-muted)]">
+                {{ $interlink->is_bidirectional ? 'Bidirektional' : 'Einseitig' }}
+                @if ($interlink->category) · {{ $interlink->category->name }}@endif
+                @if ($interlink->type) · {{ $interlink->type->name }}@endif
+                · erstellt {{ $interlink->created_at->format('d.m.Y') }}
+            </p>
 
             <x-nx-tabs class="!mb-0">
                 <x-nx-tab :active="$activeTab === 'details'" wire:click="$set('activeTab', 'details')">Details</x-nx-tab>

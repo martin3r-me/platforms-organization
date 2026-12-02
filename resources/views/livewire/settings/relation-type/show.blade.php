@@ -3,18 +3,15 @@
         <x-ui-page-navbar :title="$relationType->name" icon="heroicon-o-link" />
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Einstellungen" width="w-64" :defaultOpen="true" side="left">
-            @include('organization::livewire.settings.partials.nav', ['aktiv' => 'relation-types'])
-        </x-ui-page-sidebar>
-    </x-slot>
-
     <x-slot name="actionbar">
         <x-ui-page-actionbar :breadcrumbs="[
             ['label' => 'Organisation', 'href' => route('organization.dashboard'), 'icon' => 'building-office'],
             ['label' => 'Beziehungstypen', 'href' => route('organization.settings.relation-types.index')],
             ['label' => $relationType->name],
         ]">
+            <x-slot name="left">
+                @include('organization::livewire.settings.partials.nav', ['aktiv' => 'relation-types'])
+            </x-slot>
             <div class="flex items-center gap-2">
                 @if ($this->isDirty)
                     <x-nx-button variant="primary" size="sm" wire:click="save">

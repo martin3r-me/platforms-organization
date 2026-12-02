@@ -29,6 +29,7 @@
     };
     $share = $s['total'] > 0 ? round($s['none'] / $s['total'] * 100) : 0;
     $selected = $area ? collect($areas)->firstWhere('key', $area) : null;
+    $periodLabel = $span(\Carbon\Carbon::parse($dateFrom), \Carbon\Carbon::parse($dateTo));
 @endphp
 
 <x-ui-page>
@@ -36,22 +37,6 @@
         <x-ui-page-navbar title="Ist-Zeiten" icon="heroicon-o-clock" />
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Filter" width="w-64" :defaultOpen="true" side="left">
-            <div class="flex flex-col gap-3 p-3">
-                <div class="grid grid-cols-2 gap-1.5">
-                    @foreach (['week' => 'Diese Woche', 'month' => 'Dieser Monat', 'last_month' => 'Letzter Monat', 'quarter' => 'Quartal'] as $k => $label)
-                        <button type="button" wire:click="setPeriod('{{ $k }}')"
-                            class="rounded-[6px] border border-[color:var(--nx-line)] px-2 py-1 text-xs text-[color:var(--nx-muted)] hover:bg-[color:var(--nx-hover)] hover:text-[color:var(--nx-text)]">{{ $label }}</button>
-                    @endforeach
-                </div>
-                <x-nx-input-date name="dateFrom" label="Von" size="sm" wire:model.live="dateFrom" :value="$dateFrom" />
-                <x-nx-input-date name="dateTo" label="Bis" size="sm" wire:model.live="dateTo" :value="$dateTo" />
-                <x-nx-input-select name="selectedUserId" label="Person" size="sm" wire:model.live="selectedUserId"
-                    :options="$this->availableUsers->all()" nullable nullLabel="Alle" />
-            </div>
-        </x-ui-page-sidebar>
-    </x-slot>
 
     <x-slot name="actionbar">
         <x-ui-page-actionbar :breadcrumbs="[
@@ -59,8 +44,24 @@
             ['label' => 'Ist-Zeiten'],
         ]">
             <x-slot name="left">
-                <div class="w-64">
-                    <x-nx-input-text name="search" size="sm" placeholder="Notiz oder Person suchen…" wire:model.live.debounce.400ms="search" />
+                <div class="flex items-center gap-2">
+                    <div class="w-52">
+                        <x-nx-input-text name="search" size="sm" placeholder="Notiz oder Person…" wire:model.live.debounce.400ms="search" />
+                    </div>
+                    <x-nx-dropdown :label="$periodLabel" align="start" width="w-64">
+                        @foreach (['week' => 'Diese Woche', 'month' => 'Dieser Monat', 'last_month' => 'Letzter Monat', 'quarter' => 'Dieses Quartal'] as $k => $label)
+                            <x-nx-dropdown-item wire:click="setPeriod('{{ $k }}')">{{ $label }}</x-nx-dropdown-item>
+                        @endforeach
+                        <x-nx-dropdown-divider />
+                        <div class="grid grid-cols-2 gap-2 px-2.5 pb-2 pt-1">
+                            <x-nx-input-date name="dateFrom" label="Von" size="sm" wire:model.live="dateFrom" :value="$dateFrom" />
+                            <x-nx-input-date name="dateTo" label="Bis" size="sm" wire:model.live="dateTo" :value="$dateTo" />
+                        </div>
+                    </x-nx-dropdown>
+                    <div class="w-44">
+                        <x-nx-input-select name="selectedUserId" size="sm" wire:model.live="selectedUserId"
+                            :options="$this->availableUsers->all()" nullable nullLabel="Alle Personen" />
+                    </div>
                 </div>
             </x-slot>
         </x-ui-page-actionbar>

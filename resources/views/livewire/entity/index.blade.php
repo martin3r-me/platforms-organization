@@ -20,37 +20,6 @@
         <x-ui-page-navbar title="Einheiten" icon="heroicon-o-building-office" />
     </x-slot>
 
-    <x-slot name="sidebar">
-        <x-ui-page-sidebar title="Filter" width="w-64" :defaultOpen="true" side="left">
-            <div class="flex flex-col gap-3 p-3">
-                <x-nx-input-select name="selectedGroup" label="Gruppe" size="sm" wire:model.live="selectedGroup"
-                    :options="$groupOptions" nullable nullLabel="Alle" />
-                <x-nx-input-select name="selectedType" label="Typ" size="sm" wire:model.live="selectedType"
-                    :options="$typeOptions" nullable nullLabel="Alle" />
-                <div class="flex flex-col items-start gap-2 border-t border-[color:var(--nx-line)] pt-3">
-                    <x-nx-input-checkbox label="Inaktive anzeigen" wire:model.live="showInactive" />
-                </div>
-
-                <div class="border-t border-[color:var(--nx-line)] pt-3">
-                    <span class="text-xs font-medium tracking-wide text-[color:var(--nx-faint)]">VSM-Klasse</span>
-                    <div class="mt-2 flex flex-col gap-1.5 text-xs text-[color:var(--nx-muted)]">
-                        <div class="flex items-center gap-2" title="Lebensfähiges System, kann eigene Perspektive sein">
-                            <span class="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-[rgba(47,158,68,.12)] text-[10px] font-semibold text-[color:var(--nx-success)]">C</span>
-                            Carrier · Perspektive möglich
-                        </div>
-                        <div class="flex items-center gap-2" title="Füllt VSM-Funktionen aus">
-                            <span class="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-[color:var(--nx-accent-soft)] text-[10px] font-semibold text-[color:var(--nx-muted)]">A</span>
-                            Actor · füllt Funktion aus
-                        </div>
-                        <div class="flex items-center gap-2" title="Umwelt, wird beobachtet">
-                            <span class="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-[rgba(232,89,12,.12)] text-[10px] font-semibold text-[color:var(--nx-warning)]">O</span>
-                            Observed · Umwelt
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </x-ui-page-sidebar>
-    </x-slot>
 
     <x-slot name="actionbar">
         <x-ui-page-actionbar :breadcrumbs="[
@@ -58,8 +27,17 @@
             ['label' => 'Einheiten'],
         ]">
             <x-slot name="left">
-                <div class="w-64">
-                    <x-nx-input-text name="search" size="sm" placeholder="Name oder Beschreibung…" wire:model.live.debounce.400ms="search" />
+                <div class="flex items-center gap-2">
+                    <div class="w-56">
+                        <x-nx-input-text name="search" size="sm" placeholder="Name oder Beschreibung…" wire:model.live.debounce.400ms="search" />
+                    </div>
+                    <div class="w-40">
+                        <x-nx-input-select name="selectedGroup" size="sm" wire:model.live="selectedGroup" :options="$groupOptions" nullable nullLabel="Alle Gruppen" />
+                    </div>
+                    <div class="w-44">
+                        <x-nx-input-select name="selectedType" size="sm" wire:model.live="selectedType" :options="$typeOptions" nullable nullLabel="Alle Typen" />
+                    </div>
+                    <x-nx-input-checkbox label="Inaktive" wire:model.live="showInactive" />
                 </div>
             </x-slot>
             <x-nx-button variant="primary" size="sm" wire:click="openCreateModal">
